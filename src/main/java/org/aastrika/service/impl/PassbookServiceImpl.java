@@ -58,15 +58,18 @@ public class PassbookServiceImpl implements PassbookService {
     private final UserPassbookRepository userPassbookRepository;
     private final CompetencyCertificateService competencyCertificateService;
     private final List<String> supportedTypeNames;
+    private final boolean competencyCertificateEnabled;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public PassbookServiceImpl(
             UserPassbookRepository userPassbookRepository,
             CompetencyCertificateService competencyCertificateService,
-            @Value("${passbook.supported-type-names:competency}") List<String> supportedTypeNames) {
+            @Value("${passbook.supported-type-names:competency}") List<String> supportedTypeNames,
+            @Value("${competency-certificate.enabled:false}") boolean competencyCertificateEnabled) {
         this.userPassbookRepository = userPassbookRepository;
         this.competencyCertificateService = competencyCertificateService;
         this.supportedTypeNames = supportedTypeNames;
+        this.competencyCertificateEnabled = competencyCertificateEnabled;
     }
 
     @Override
@@ -112,7 +115,8 @@ public class PassbookServiceImpl implements PassbookService {
         userPassbookRepository.saveAll(entities);
 
         // Async: never delays or fails this response. Only the payload's competencies are evaluated.
-        if (COMPETENCY_TYPE_NAME.equals(payload.getTypeName())) {
+        // Gated by competency-certificate.enabled.
+        if (competencyCertificateEnabled && COMPETENCY_TYPE_NAME.equals(payload.getTypeName())) {
             competencyCertificateService.processAsync(payload.getUserId(), seenCompetencyIds);
         }
 

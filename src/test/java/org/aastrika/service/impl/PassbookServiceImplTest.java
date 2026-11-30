@@ -1,14 +1,17 @@
 package org.aastrika.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.aastrika.dto.request.AcquiredDetail;
 import org.aastrika.dto.request.CompetencyDetail;
@@ -30,13 +33,28 @@ class PassbookServiceImplTest {
     private static final String ACTING_USER = "acting-user";
 
     private UserPassbookRepository repository;
+    private CompetencyCertificateService certificateService;
     private PassbookServiceImpl service;
 
     @BeforeEach
     void setUp() {
         repository = mock(UserPassbookRepository.class);
         when(repository.findByKeyUserIdAndKeyTypeName(anyString(), anyString())).thenReturn(List.of());
-        service = new PassbookServiceImpl(repository, mock(CompetencyCertificateService.class), List.of("competency"));
+        certificateService = mock(CompetencyCertificateService.class);
+        service = new PassbookServiceImpl(repository, certificateService, List.of("competency"), false);
+    }
+
+    @Test
+    void certificateTaskNotStartedWhenFlagOff() {
+        update(null);
+        verify(certificateService, never()).processAsync(anyString(), anyCollection());
+    }
+
+    @Test
+    void certificateTaskStartedWhenFlagOn() {
+        service = new PassbookServiceImpl(repository, certificateService, List.of("competency"), true);
+        update(null);
+        verify(certificateService).processAsync(TARGET_USER, Set.of("100"));
     }
 
     @Test

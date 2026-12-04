@@ -18,7 +18,7 @@ import org.aastrika.dto.request.CompetencyDetail;
 import org.aastrika.dto.request.PassbookUpdateRequest;
 import org.aastrika.entity.UserPassbook;
 import org.aastrika.repository.UserPassbookRepository;
-import org.aastrika.service.CompetencyCertificateService;
+import org.aastrika.service.RegistryCompetencyCertificateTask;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -33,28 +33,28 @@ class PassbookServiceImplTest {
     private static final String ACTING_USER = "acting-user";
 
     private UserPassbookRepository repository;
-    private CompetencyCertificateService certificateService;
+    private RegistryCompetencyCertificateTask registryTask;
     private PassbookServiceImpl service;
 
     @BeforeEach
     void setUp() {
         repository = mock(UserPassbookRepository.class);
         when(repository.findByKeyUserIdAndKeyTypeName(anyString(), anyString())).thenReturn(List.of());
-        certificateService = mock(CompetencyCertificateService.class);
-        service = new PassbookServiceImpl(repository, certificateService, List.of("competency"), false);
+        registryTask = mock(RegistryCompetencyCertificateTask.class);
+        service = new PassbookServiceImpl(repository, registryTask, List.of("competency"), false);
     }
 
     @Test
     void certificateTaskNotStartedWhenFlagOff() {
         update(null);
-        verify(certificateService, never()).processAsync(anyString(), anyCollection());
+        verify(registryTask, never()).processAsync(anyString(), anyCollection());
     }
 
     @Test
     void certificateTaskStartedWhenFlagOn() {
-        service = new PassbookServiceImpl(repository, certificateService, List.of("competency"), true);
+        service = new PassbookServiceImpl(repository, registryTask, List.of("competency"), true);
         update(null);
-        verify(certificateService).processAsync(TARGET_USER, Set.of("100"));
+        verify(registryTask).processAsync(TARGET_USER, Set.of("100"));
     }
 
     @Test

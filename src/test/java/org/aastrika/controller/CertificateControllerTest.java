@@ -16,6 +16,7 @@ import org.aastrika.dto.request.CertificateRequest;
 import org.aastrika.dto.response.AppResponse;
 import org.aastrika.exception.ApiException;
 import org.aastrika.service.CertificateService;
+import org.aastrika.service.RegistryCertificateService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +47,9 @@ class CertificateControllerTest {
 
     @MockitoBean
     private CertificateService certificateService;
+
+    @MockitoBean
+    private RegistryCertificateService registryCertificateService;
 
     private static Map<String, Object> validBody() {
         Map<String, Object> body = new LinkedHashMap<>();

@@ -111,6 +111,12 @@
             <artifactId>firebase-admin</artifactId>
             <version>9.4.1</version>
         </dependency>
+        <!-- SVG -> PNG for registry certificate thumbnails. Pure Java, no transitive deps, MIT. -->
+        <dependency>
+            <groupId>com.github.weisj</groupId>
+            <artifactId>jsvg</artifactId>
+            <version>1.6.1</version>
+        </dependency>
     </dependencies>
 
     <build>

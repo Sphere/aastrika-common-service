@@ -15,6 +15,13 @@
 - **HARD RULE — No git operations:** Never run `git commit`, `git push`, `git tag`, `git merge`,
   `git rebase`, `git reset`, or any command that writes to the repository. Provide the exact command
   as a suggestion for the user to run themselves. This rule has no exceptions.
+- **Task context files:** Long-running tasks are tracked in `docs/tasks/<slug>.md`
+  (template: `docs/tasks/_TEMPLATE.md`). When the user says "start task <name>", create the
+  file from the template. When they say "resume task <slug>", read that file first and continue
+  from "Current State / Resume Here" and the first unchecked milestone. Update Milestones,
+  Current State, Session Log and the `Updated` date whenever a milestone completes and before
+  the session ends. These files are committed — but committing is the user's job; only suggest
+  the git command.
 
 ---
 
@@ -31,6 +38,14 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,
   then a `profiledetails` rewrite, PUBLIC role assignment and a data-sync. Not atomic — the
   learner-service step is irreversible once it succeeds.
+- **Competency certificates** — issued automatically after a passbook update (gated by
+  `competency-certificate.enabled`) once the learner holds all levels of a competency that the org's
+  form/read `certificateConfig.competency` allows. Created directly on the Sunbird RC registry
+  (`registry.url`; the schema named by `templateUrl`, anonymous, no token), rendered once and stored in
+  `registry_certificate` + `registry_certificate_svg` (one per user and competency). Status, PNG
+  thumbnail and SVG download: `/v1/certificate/competency/*`. This replaced an earlier
+  RC-proxy-mapper flow (`user_competency_certificate`, dropped by
+  `db/migrations/user_competency_certificate_drop.sql`); program certificates are unaffected.
 
 Persists to **PostgreSQL** (JPA) and **Cassandra** (Spring Data), and produces/consumes events over
 **Kafka**. Integrates with external content, user, and course services over HTTP.
@@ -86,7 +101,7 @@ org.aastrika
 - Use `jakarta.*` imports — **never** `javax.*` (Spring Boot 3.4.2 / Jakarta EE baseline).
 - Controllers are thin: `@RestController`, **constructor-inject the service interface** (not the impl),
   return `ResponseEntity<AppResponse<T>>`, and contain no business logic.
-  **Three documented exceptions:**
+  **Four documented exceptions:**
   - `PublicSearchController` (`POST /publicSearch/getcourse`) returns the raw `CourseSearchResponse` —
     it is a drop-in replacement for the recommendation service's endpoint, so its body must stay
     byte-compatible for existing callers.
@@ -99,9 +114,13 @@ org.aastrika
     `List<BulkRatingSummaryResponse>` — migrated from the recommendation service's
     `Controller.getRatings`, and an existing external caller consumes this flat unwrapped array and
     cannot be changed to parse the envelope.
+  - `CertificateController` competency file endpoints (`GET /v1/certificate/competency/download/{id}`,
+    `GET /v1/certificate/competency/thumbnail/{id}`) return the file itself (download: SVG, thumbnail:
+    PNG) — a file cannot be wrapped in the envelope. `POST /v1/certificate/competency/status` keeps
+    `AppResponse`.
 
   Do not add the envelope to any of these. Do not add further exceptions without the same kind
-  of justification (an existing caller that cannot be changed).
+  of justification (an existing caller that cannot be changed, or a file response).
 - User identity arrives as the `x-authenticated-userid` request header (`Constants.X_AUTH_USER_ID`).
   Admin/token-forwarding endpoints instead use `x-authenticated-user-token` + `Authorization`
   (`Constants.X_AUTH_TOKEN` / `AUTH_TOKEN`).

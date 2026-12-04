@@ -27,8 +27,8 @@ import org.aastrika.entity.UserPassbook;
 import org.aastrika.entity.UserPassbookKey;
 import org.aastrika.exception.ApiException;
 import org.aastrika.repository.UserPassbookRepository;
-import org.aastrika.service.CompetencyCertificateService;
 import org.aastrika.service.PassbookService;
+import org.aastrika.service.RegistryCompetencyCertificateTask;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -56,18 +56,18 @@ public class PassbookServiceImpl implements PassbookService {
                     Comparator.nullsLast(Comparator.reverseOrder()));
 
     private final UserPassbookRepository userPassbookRepository;
-    private final CompetencyCertificateService competencyCertificateService;
+    private final RegistryCompetencyCertificateTask registryCompetencyCertificateTask;
     private final List<String> supportedTypeNames;
     private final boolean competencyCertificateEnabled;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public PassbookServiceImpl(
             UserPassbookRepository userPassbookRepository,
-            CompetencyCertificateService competencyCertificateService,
+            RegistryCompetencyCertificateTask registryCompetencyCertificateTask,
             @Value("${passbook.supported-type-names:competency}") List<String> supportedTypeNames,
             @Value("${competency-certificate.enabled:false}") boolean competencyCertificateEnabled) {
         this.userPassbookRepository = userPassbookRepository;
-        this.competencyCertificateService = competencyCertificateService;
+        this.registryCompetencyCertificateTask = registryCompetencyCertificateTask;
         this.supportedTypeNames = supportedTypeNames;
         this.competencyCertificateEnabled = competencyCertificateEnabled;
     }
@@ -117,7 +117,7 @@ public class PassbookServiceImpl implements PassbookService {
         // Async: never delays or fails this response. Only the payload's competencies are evaluated.
         // Gated by competency-certificate.enabled.
         if (competencyCertificateEnabled && COMPETENCY_TYPE_NAME.equals(payload.getTypeName())) {
-            competencyCertificateService.processAsync(payload.getUserId(), seenCompetencyIds);
+            registryCompetencyCertificateTask.processAsync(payload.getUserId(), seenCompetencyIds);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();

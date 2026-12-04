@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "aastrika-passbook-collection-0001",
-    "name": "Aastrika Common Service",
-    "description": "All API endpoints for aastrika-common-service, grouped by controller: Certificate, Passbook, Leaderboard, Ratings.\n\nUsage:\n1. Import into Postman. The collection id is kept stable, so re-importing this file updates your existing collection in place (choose Replace if prompted) rather than creating a new one.\n2. Set the collection variable `baseUrl` (default http://localhost:7011).\n3. Requests carry test assertions on the expected HTTP status. In the Passbook folder, run 'Add entries' before the 'Duplicate add' error case.",
+    "name": "Common Service APIs",
+    "description": "All API endpoints for aastrika-common-service, grouped by controller: Certificate (program + competency), Passbook, Leaderboard, Ratings, Assessment, Cohorts, Mandatory Content, Profile, Public Search, Push Notification. The last folder, 'Sunbird RC Registry (direct)', calls the registry itself (reference for the competency certificate flow; needs the 6083 tunnel and {{registryUrl}}).\n\nUsage:\n1. Import into Postman. The collection id is kept stable, so re-importing this file updates your existing collection in place (choose Replace if prompted) rather than creating a new one.\n2. Set the collection variable `baseUrl` (default http://localhost:7011).\n3. Requests carry test assertions on the expected HTTP status. In the Passbook folder, run 'Add entries' before the 'Duplicate add' error case.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -73,6 +73,41 @@
     },
     {
       "key": "bulkJobId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "certUserId",
+      "value": "REPLACE-WITH-A-USER-ID-THAT-HAS-A-COMPETENCY-CERTIFICATE",
+      "type": "string"
+    },
+    {
+      "key": "certificateId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fcmToken",
+      "value": "REPLACE-WITH-AN-FCM-TOKEN",
+      "type": "string"
+    },
+    {
+      "key": "registryUrl",
+      "value": "http://localhost:6083",
+      "type": "string"
+    },
+    {
+      "key": "registryEntity",
+      "value": "Cmptncy_test",
+      "type": "string"
+    },
+    {
+      "key": "registryTemplateKey",
+      "value": "html",
+      "type": "string"
+    },
+    {
+      "key": "registryOsid",
       "value": "",
       "type": "string"
     }
@@ -167,6 +202,122 @@
               ]
             },
             "description": "Resolves the downloadable certificate URL. 404 RESOURCE_NOT_FOUND / 400 PROGRAM_NOT_COMPLETED / 404 CERTIFICATE_NOT_GENERATED depending on state."
+          }
+        },
+        {
+          "name": "C3. Competency certificate status (POST /v1/certificate/competency/status)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const generated = (pm.response.json().result || []).filter(i => i.isCertificateGenerated);",
+                  "if (generated.length) { pm.collectionVariables.set(\"certificateId\", generated[0].id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": {\n    \"filters\": {\n      \"rootOrgId\": \"\",\n      \"userId\": \"{{certUserId}}\",\n      \"competencyId\": \"\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/certificate/competency/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "certificate",
+                "competency",
+                "status"
+              ]
+            },
+            "description": "Competency certificates (registry flow, table registry_certificate) matching all non-blank filters (rootOrgId, userId, competencyId; at least one required, else 400). Newest first.\n\nEach item: id, rootOrgId, userId, competencyId, competencyName, entityName (registry schema), registryOsid, issuedDate, status (PENDING/GENERATED/FAILED), isCertificateGenerated, message (CODE: text when FAILED), thumbnailUrl, downloadUrl (null unless GENERATED), createdAt, updatedAt.\n\nThe test script stores the first generated certificate's id in {{certificateId}} for C4/C5. Certificates are issued by the passbook update (PATCH /user/v1/passbook) once all levels are complete."
+          }
+        },
+        {
+          "name": "C4. Competency certificate thumbnail (GET /v1/certificate/competency/thumbnail/{id})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"PNG\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"image/png\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/certificate/competency/thumbnail/{{certificateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "certificate",
+                "competency",
+                "thumbnail",
+                "{{certificateId}}"
+              ]
+            },
+            "description": "PNG preview (registry-certificate.thumbnail-width, default 400 px, ~26 KB) made on the fly from the stored SVG with JSVG. Cache-Control: private, max-age=86400. Returns the file itself, not the AppResponse envelope. 404 if the id is unknown or not GENERATED; 502 if the PNG cannot be made. Run C3 first to fill {{certificateId}}."
+          }
+        },
+        {
+          "name": "C5. Competency certificate download (GET /v1/certificate/competency/download/{id})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"SVG attachment\", () => {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"image/svg+xml\");",
+                  "  pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"attachment\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/certificate/competency/download/{{certificateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "certificate",
+                "competency",
+                "download",
+                "{{certificateId}}"
+              ]
+            },
+            "description": "The certificate itself: the stored SVG (registry_certificate_svg), Content-Disposition: attachment; filename=\"certificate-<competencyId>.svg\". Returns the file, not the AppResponse envelope. Use Send and Download to save it. 404 if the id is unknown or not GENERATED. Run C3 first to fill {{certificateId}}."
           }
         }
       ]
@@ -1269,6 +1420,49 @@
               ]
             },
             "description": "Regression guard for the trap that this endpoint returns 200 either way.\n\nThe rating row IS written, but the consumer throws NotEnrolledException (RatingAggregationServiceImpl:57), which is non-retryable, so the event goes straight to rating.failedRating and ratings_summary/ratings_lookup are never touched. Nothing in the HTTP response hints at this - check the consumer log or the DLQ depth."
+          }
+        },
+        {
+          "name": "R14. Bulk rating lookup (POST /bulkRatingLookup)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"raw array (no envelope)\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"activityType\": \"{{ratingActivityType}}\",\n  \"activityIds\": [\n    \"{{ratingActivityId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/bulkRatingLookup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bulkRatingLookup"
+              ]
+            },
+            "description": "Rating summaries for several activities of one type. activityType @NotBlank, activityIds @NotEmpty. Returns the raw List<BulkRatingSummaryResponse>, NOT the AppResponse envelope (migrated from the recommendation service; an existing caller consumes the flat array — see CLAUDE.md)."
           }
         }
       ]
@@ -2539,6 +2733,406 @@
               ]
             },
             "description": "course_status and contentType are @NotBlank. Unlike the success path, validation/upstream errors DO use the AppResponse error envelope (params.errmsg)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Push Notification",
+      "description": "FCM device tokens and push messages (/v1/push-notification). PN2 sends a real push to the user's registered devices.",
+      "item": [
+        {
+          "name": "PN1. Register FCM token (POST /v1/push-notification/register-fcm-token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"responds with a known status\", () => pm.expect([200,400]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": {\n    \"userId\": \"{{targetUser}}\",\n    \"fcmToken\": \"{{fcmToken}}\",\n    \"deviceId\": \"device-01\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/push-notification/register-fcm-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "push-notification",
+                "register-fcm-token"
+              ]
+            },
+            "description": "Registers a device token for a user. request.userId, request.fcmToken and request.deviceId are required (400 otherwise); request.status is optional."
+          }
+        },
+        {
+          "name": "PN2. Send push by user (POST /v1/push-notification/send-by-token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"responds with a known status\", () => pm.expect([200,400,404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": {\n    \"userId\": \"{{targetUser}}\",\n    \"title\": \"Test notification\",\n    \"body\": \"Hello from Postman\",\n    \"data\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/push-notification/send-by-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "push-notification",
+                "send-by-token"
+              ]
+            },
+            "description": "Sends a push to the registered devices of request.userId (or several users via request.userIds). Optional: data (map), imageUrl. Sends a REAL notification through Firebase."
+          }
+        },
+        {
+          "name": "PN3. Remove FCM token (POST /v1/push-notification/remove-fcm-token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"responds with a known status\", () => pm.expect([200,400,404]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": {\n    \"token\": \"{{fcmToken}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/push-notification/remove-fcm-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "push-notification",
+                "remove-fcm-token"
+              ]
+            },
+            "description": "Removes a device token. request.token is required (400 otherwise)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sunbird RC Registry (direct)",
+      "description": "REFERENCE ONLY — these call the Sunbird RC registry itself, not this service. They are the exact calls RegistryCertificateClient makes, for debugging and for checking what the registry stores and returns. See docs/COMPETENCY_CERTIFICATE_DEVELOPER_GUIDE.md §6.\n\nSetup: the registry is not exposed publicly; open the tunnel (ssh -L 6083:localhost:6083 …) and keep {{registryUrl}} = http://localhost:6083. The certificate schemas are anonymous, so no Authorization header.\n\nOrder: RG1 (find the schema title) → set {{registryEntity}} → RG2 (stores {{registryOsid}}) → RG3–RG6.\n\nRG2 writes a real record to the shared registry.",
+      "item": [
+        {
+          "name": "RG1. List certificate schemas / templates (POST /api/v1/Schema/search)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filters\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/Schema/search",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "Schema",
+                "search"
+              ]
+            },
+            "description": "Every template saved in rc-setup (registry table \"V_Schema\"). Per row: name (the schema title = registryEntity = org form/read templateUrl), status (must be PUBLISHED), and schema (JSON string) whose _osConfig shows roles (must include anonymous), certificateTemplates ({\"html\": \"minio://…\"} — the key is what template-key selects; the file is in S3 bucket sunbirdcert) and credentialTemplate (the fields that get signed)."
+          }
+        },
+        {
+          "name": "RG2. Create certificate (POST /api/v1/{entity})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const entity = pm.collectionVariables.get(\"registryEntity\");",
+                  "const created = (pm.response.json().result || {})[entity];",
+                  "pm.test(\"osid returned\", () => pm.expect(created && created.osid).to.be.a(\"string\"));",
+                  "if (created && created.osid) { pm.collectionVariables.set(\"registryOsid\", created.osid); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Learner\",\n  \"courseName\": \"Test Competency\",\n  \"competencyName\": \"Test Competency\",\n  \"date\": \"04-12-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/{{registryEntity}}",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "{{registryEntity}}"
+              ]
+            },
+            "description": "Same body RegistryCertificateServiceImpl.createOnRegistry sends: name, courseName and competencyName (both the competency name — schemas use one or the other), date (dd-MM-yyyy UTC), plus any IssueRequest.additionalFields. Undeclared fields are accepted.\n\nInside the registry: anonymous role check → JSON-schema validation → signature service signs it (_osSignedData, W3C VC) → row in \"V_<entity>\" + Elasticsearch index.\n\nResponse: {\"responseCode\":\"OK\",\"result\":{\"<entity>\":{\"osid\":\"1-…\"}}}. The test stores the osid in {{registryOsid}}. Writes a real record to the shared registry."
+          }
+        },
+        {
+          "name": "RG3. Get certificate record — JSON (GET /api/v1/{entity}/{osid})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"signed\", () => pm.expect(pm.response.json()).to.have.property(\"_osSignedData\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/{{registryEntity}}/{{registryOsid}}",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "{{registryEntity}}",
+                "{{registryOsid}}"
+              ]
+            },
+            "description": "The stored record: the fields sent, osid, osOwner, osCreatedAt/osUpdatedAt, osCreatedBy/osUpdatedBy and _osSignedData (the signed credential; required for rendering — its absence means the signature service was not reached)."
+          }
+        },
+        {
+          "name": "RG4. Render certificate — SVG (GET /api/v1/{entity}/{osid}, Accept image/svg+xml)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contains svg\", () => pm.expect(pm.response.text()).to.include(\"<svg\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "image/svg+xml"
+              },
+              {
+                "key": "template-key",
+                "value": "{{registryTemplateKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/{{registryEntity}}/{{registryOsid}}",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "{{registryEntity}}",
+                "{{registryOsid}}"
+              ]
+            },
+            "description": "The render call RegistryCertificateClient.download makes (once, at creation). Accept = output format; template-key = which entry of the schema's certificateTemplates map (rc-setup always saves it as \"html\").\n\nInside the registry: read the record + _osSignedData → certificateTemplates[template-key] → minio:// prefix → pre-signed S3 URL (2 h) → POST to certificate-api (pdf_url) with {templateUrl, certificate, entityId, entityName} → QR code + Handlebars fill → bytes returned. Nothing is stored.\n\nResponse (~650 KB, ~5–7 s): <head></head><body…><svg…>…</svg></body>. The service keeps only <svg…>…</svg>. Without template-key the render fails (default template URL does not exist)."
+          }
+        },
+        {
+          "name": "RG5. Render certificate — PDF (Accept application/pdf) — reference",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/pdf"
+              },
+              {
+                "key": "template-key",
+                "value": "{{registryTemplateKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/{{registryEntity}}/{{registryOsid}}",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "{{registryEntity}}",
+                "{{registryOsid}}"
+              ]
+            },
+            "description": "Same render as RG4 printed to PDF by the certificate-api (headless Chrome). NOT used by the service: it prints a fixed A4 portrait page, so landscape templates come out cut off on the right. Kept for reference."
+          }
+        },
+        {
+          "name": "RG6. Search certificate records (POST /api/v1/{entity}/search)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filters\": {\n    \"osid\": {\n      \"eq\": \"{{registryOsid}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{registryUrl}}/api/v1/{{registryEntity}}/search",
+              "host": [
+                "{{registryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "{{registryEntity}}",
+                "search"
+              ]
+            },
+            "description": "Searches the schema's Elasticsearch index. Filter by osid (as here) or any field, e.g. {\"filters\":{\"name\":{\"eq\":\"Test Learner\"}}}. An empty array right after RG2 can mean the index has not caught up; retry."
           }
         }
       ]

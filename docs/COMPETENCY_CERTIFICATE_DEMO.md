@@ -64,24 +64,24 @@ happens yet; the certificate is issued once the final level is earned.
 If the learner already has a certificate for that competency, it's skipped. Each learner gets
 **one certificate per competency**.
 
-### 6. Generate the certificate (RC proxy mapper)
+### 6. Generate the certificate (Sunbird RC registry)
 
-The process sends the request to the **RC proxy mapper**, the certificate service, with:
-- the **template id** from the organisation's form configuration,
+The process creates the certificate directly on the **Sunbird RC registry**, in the registry schema
+named by the organisation's template id, with:
 - the learner's **name**,
 - the **competency name**, and
 - the date of issue.
 
-The certificate service creates the certificate from the template, stores it and returns a link to
-it.
+The registry signs the certificate (the QR code on it verifies the signed data) and stores it. The
+service then has the registry render it from the template once, as an SVG, and keeps that copy.
 
 ### 7. Save the result
 
-The outcome is recorded against the learner and competency:
+The outcome is recorded against the learner and competency (`registry_certificate`):
 
 | Status | Meaning |
 |---|---|
-| **GENERATED** | The certificate was created and its download link is saved |
+| **GENERATED** | The certificate was created on the registry and its rendered copy is saved |
 | **FAILED** | Something went wrong; it's retried automatically on the learner's next passbook update |
 
 ---
@@ -107,7 +107,7 @@ Passbook check ─► all levels 1–5 completed?
 Already issued? ─► yes → stop
         │ no
         ▼
-RC Proxy Mapper ► certificate created from the template → link returned
+RC Registry ────► certificate created and signed in the template's schema → rendered once (SVG)
         │
         ▼
 Result saved ───► GENERATED / FAILED
@@ -117,20 +117,23 @@ Result saved ───► GENERATED / FAILED
 
 ## Viewing and downloading certificates
 
-Two new APIs are available:
+Three APIs are available:
 
 | API | What it gives |
 |---|---|
-| **Certificate Status** `POST /v1/certificate/competency/status` | Status of the certificates (generated or failed) |
-| **Certificate Download** `POST /v1/certificate/competency/download` | Download links for generated certificates only |
+| **Certificate Status** `POST /v1/certificate/competency/status` | Every matching certificate with its status (generated or failed) and, for generated ones, a `thumbnailUrl` and a `downloadUrl` |
+| **Thumbnail** `GET /v1/certificate/competency/thumbnail/{id}` | A small PNG preview of the certificate, for showing it on the page |
+| **Download** `GET /v1/certificate/competency/download/{id}` | The certificate itself (SVG), downloaded as a file |
 
-Both can be searched by **organisation**, **learner** or **competency**, in any combination:
+The status API can be searched by **organisation**, **learner** or **competency**, in any combination:
 
 ```json
 { "request": { "filters": { "rootOrgId": "...", "userId": "...", "competencyId": "..." } } }
 ```
 
-At least one filter is needed. If nothing matches, an empty list is returned.
+At least one filter is needed. If nothing matches, an empty list is returned. A learner can have
+several certificates (one per competency): the page shows each thumbnail, and the learner picks which
+one to download. The thumbnail and download links come ready-made in the status response.
 
 ---
 
@@ -185,17 +188,15 @@ curl -s -X POST 'http://localhost:7011/v1/certificate/competency/status' \
   -d '{"request":{"filters":{"userId":"<USER_ID>","competencyId":"<COMPETENCY_ID>"}}}'
 ```
 
-You should see `"status": "GENERATED"` with a `certificateUrl`.
+You should see `"status": "GENERATED"` with a `thumbnailUrl` and a `downloadUrl`.
 
-**Step 4: Download the certificate.**
+**Step 4: Show and download the certificate.** Open the `thumbnailUrl` in a browser to show the
+preview, then the `downloadUrl` to download the certificate:
 
 ```bash
-curl -s -X POST 'http://localhost:7011/v1/certificate/competency/download' \
-  -H 'Content-Type: application/json' \
-  -d '{"request":{"filters":{"userId":"<USER_ID>"}}}'
+curl -s -OJ 'http://localhost:7011/v1/certificate/competency/download/<ID>'
+# saves certificate-<COMPETENCY_ID>.svg
 ```
-
-Open the `certificateUrl` in a browser to show the certificate.
 
 **Step 5: Show it's issued only once.** Repeat Step 2. No second certificate is created.
 

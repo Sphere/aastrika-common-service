@@ -117,7 +117,7 @@
       "name": "Certificate",
       "item": [
         {
-          "name": "C1. Certificate status (POST /v1/certificate/status)",
+          "name": "C1. Program certificate status (POST /v1/certificate/program/status)",
           "event": [
             {
               "listen": "test",
@@ -147,21 +147,22 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/certificate/status",
+              "raw": "{{baseUrl}}/v1/certificate/program/status",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "certificate",
+                "program",
                 "status"
               ]
             },
-            "description": "Completion + certificate-generated status for (rootOrgId, programId, userId). 404 RESOURCE_NOT_FOUND if no completion row exists (Postgres user_program_completion)."
+            "description": "Completion + certificate-generated status for (rootOrgId, programId, userId). 404 RESOURCE_NOT_FOUND if no completion row exists (Postgres user_program_completion).\n\nAlias: POST /v1/certificate/status (same handler) is kept because the portal still calls it; remove once the portal has switched to /program/status."
           }
         },
         {
-          "name": "C2. Certificate download (POST /v1/certificate/download)",
+          "name": "C2. Program certificate download (POST /v1/certificate/program/download)",
           "event": [
             {
               "listen": "test",
@@ -191,17 +192,18 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/v1/certificate/download",
+              "raw": "{{baseUrl}}/v1/certificate/program/download",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "certificate",
+                "program",
                 "download"
               ]
             },
-            "description": "Resolves the downloadable certificate URL. 404 RESOURCE_NOT_FOUND / 400 PROGRAM_NOT_COMPLETED / 404 CERTIFICATE_NOT_GENERATED depending on state."
+            "description": "Resolves the downloadable certificate URL. 404 RESOURCE_NOT_FOUND / 400 PROGRAM_NOT_COMPLETED / 404 CERTIFICATE_NOT_GENERATED depending on state.\n\nAlias: POST /v1/certificate/download (same handler) is kept because the portal still calls it; remove once the portal has switched to /program/download."
           }
         },
         {
@@ -373,6 +375,56 @@
               ]
             },
             "description": "Adds passbook entries for `userId` (from the body). The header user is stored as `createdBy`."
+          }
+        },
+        {
+          "name": "1a. Add entries - createdDate = effectiveDate (with/without date)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"responseCode is OK\", () => pm.expect(pm.response.json().responseCode).to.eql(\"OK\"));",
+                  "pm.test(\"insertedCount is 2\", () => pm.expect(pm.response.json().result.insertedCount).to.eql(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-authenticated-userid",
+                "value": "{{actingUser}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": {\n    \"userId\": \"{{targetUser}}\",\n    \"typeName\": \"competency\",\n    \"competencyDetails\": [\n      {\n        \"competencyId\": \"101\",\n        \"acquiredDetails\": {\n          \"acquiredChannel\": \"course\",\n          \"competencyLevelId\": \"1\",\n          \"effectiveDate\": \"2022-12-20 10:00:17\",\n          \"additionalParams\": {\n            \"courseId\": \"do_test_course_1_{{$timestamp}}\",\n            \"resourceId\": \"do_test_resource_1\"\n          }\n        },\n        \"additionalParams\": { \"competencyName\": \"Test Competency A\" }\n      },\n      {\n        \"competencyId\": \"102\",\n        \"acquiredDetails\": {\n          \"acquiredChannel\": \"course\",\n          \"competencyLevelId\": \"1\",\n          \"additionalParams\": {\n            \"courseId\": \"do_test_course_2_{{$timestamp}}\",\n            \"resourceId\": \"do_test_resource_2\"\n          }\n        },\n        \"additionalParams\": { \"competencyName\": \"Test Competency B\" }\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/user/v1/passbook",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "user",
+                "v1",
+                "passbook"
+              ]
+            },
+            "description": "Checks that `acquiredDetails.createdDate` always equals the key's `effectiveDate`.\n\n- Competency `101` sends `effectiveDate: \"2022-12-20 10:00:17\"` (zone-less, read as UTC). Both fields are that date: `effectiveDate` `2022-12-20T10:00:17Z`, `createdDate` `2022-12-20T10:00:17.000Z`.\n- Competency `102` sends no `effectiveDate`. Both fields are the same server \"now\" (UTC), e.g. `createdDate` `2026-12-09T08:15:42.317Z`.\n\n`createdDate` is always `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`. `courseId` carries `{{$timestamp}}` so the request can be re-sent without the \"Passbook entry already exist\" duplicate error. `resourceId` is stored as-is with the other `acquiredDetails.additionalParams`.\n\nVerify with **2. Read own passbook**: each entry shows `effectiveDate`, `createdDate`, `courseId` and `resourceId`."
           }
         },
         {

@@ -104,10 +104,10 @@ public class PassbookServiceImpl implements PassbookService {
             }
         }
 
-        String createdDate = CREATED_DATE.format(Instant.now());
+        Instant now = Instant.now();
         List<UserPassbook> entities = new ArrayList<>();
         for (CompetencyDetail detail : payload.getCompetencyDetails()) {
-            entities.add(toEntity(payload.getUserId(), payload.getTypeName(), actingUserId, createdDate, detail));
+            entities.add(toEntity(payload.getUserId(), payload.getTypeName(), actingUserId, now, detail));
         }
 
         rejectExistingDuplicates(payload.getUserId(), payload.getTypeName(), entities);
@@ -127,8 +127,14 @@ public class PassbookServiceImpl implements PassbookService {
 
     /** Maps one request competency to a {@code user_passbook_v2} row for the target user. */
     private UserPassbook toEntity(String userId, String typeName, String actingUserId,
-                                  String createdDate, CompetencyDetail detail) {
+                                  Instant now, CompetencyDetail detail) {
         AcquiredDetail acquired = detail.getAcquiredDetails();
+
+        // Request effectiveDate if given, otherwise now; the same value goes to effectiveDate and createdDate.
+        String requestDate = acquired.getEffectiveDate();
+        Instant effectiveDate = (requestDate != null && !requestDate.isBlank())
+                ? parseEffectiveDate(requestDate)
+                : now;
 
         Map<String, String> acquiredDetails = new HashMap<>();
         if (acquired.getAdditionalParams() != null) {
@@ -136,11 +142,11 @@ public class PassbookServiceImpl implements PassbookService {
                     .forEach((k, v) -> acquiredDetails.put(k, stringify(v)));
         }
         acquiredDetails.put("createdBy", actingUserId);
-        acquiredDetails.put("createdDate", createdDate);
+        acquiredDetails.put("createdDate", CREATED_DATE.format(effectiveDate));
 
         UserPassbookKey key = new UserPassbookKey(
                 userId, typeName, acquired.getAcquiredChannel(), detail.getCompetencyId(),
-                acquired.getCompetencyLevelId(), parseEffectiveDate(acquired.getEffectiveDate()));
+                acquired.getCompetencyLevelId(), effectiveDate);
 
         UserPassbook entity = new UserPassbook();
         entity.setKey(key);
@@ -196,11 +202,8 @@ public class PassbookServiceImpl implements PassbookService {
         }
     }
 
-    /** Missing → now; ISO-8601 with a zone/offset → as given; zone-less → UTC (as sb-cb-ext did). */
+    /** ISO-8601 with a zone/offset → as given; zone-less → UTC (as sb-cb-ext did). Caller handles missing. */
     private Instant parseEffectiveDate(String value) {
-        if (value == null || value.isBlank()) {
-            return Instant.now();
-        }
         try {
             return Instant.parse(value);
         } catch (DateTimeParseException ignored) {

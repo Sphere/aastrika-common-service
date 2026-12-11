@@ -83,20 +83,6 @@ class PassbookServiceImplTest {
         assertThat(saved.getAcquiredDetails().get("createdBy")).isEqualTo(ACTING_USER);
     }
 
-    @Test
-    void createdDateEqualsRequestEffectiveDate() {
-        UserPassbook saved = update("2020-05-01 10:00:00");
-        assertThat(saved.getKey().getEffectiveDate()).isEqualTo(Instant.parse("2020-05-01T10:00:00Z"));
-        assertThat(saved.getAcquiredDetails().get("createdDate")).isEqualTo("2020-05-01T10:00:00.000Z");
-    }
-
-    @Test
-    void createdDateEqualsEffectiveDateWhenNotPassed() {
-        UserPassbook saved = update(null);
-        assertThat(Instant.parse(saved.getAcquiredDetails().get("createdDate")))
-                .isEqualTo(saved.getKey().getEffectiveDate().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
-    }
-
     @SuppressWarnings("unchecked")
     private UserPassbook update(String effectiveDate) {
         AcquiredDetail acquired = new AcquiredDetail("course", "5", effectiveDate, Map.of("courseId", "do_1"));

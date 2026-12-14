@@ -23,6 +23,7 @@ import org.aastrika.entity.UserQuizSummary;
 import org.aastrika.entity.UserQuizSummaryKey;
 import org.aastrika.exception.ApiException;
 import org.aastrika.service.AssessmentService;
+import org.aastrika.service.CompetencyPassbookService;
 import org.springframework.data.cassandra.core.CassandraBatchOperations;
 import org.springframework.data.cassandra.core.CassandraTemplate;
 import org.springframework.http.HttpStatus;
@@ -57,12 +58,15 @@ public class AssessmentServiceImpl implements AssessmentService {
     private final UserSearchClient userSearchClient;
     private final ContentClient contentClient;
     private final CassandraTemplate cassandraTemplate;
+    private final CompetencyPassbookService competencyPassbookService;
 
     public AssessmentServiceImpl(UserSearchClient userSearchClient, ContentClient contentClient,
-                                 CassandraTemplate cassandraTemplate) {
+                                 CassandraTemplate cassandraTemplate,
+                                 CompetencyPassbookService competencyPassbookService) {
         this.userSearchClient = userSearchClient;
         this.contentClient = contentClient;
         this.cassandraTemplate = cassandraTemplate;
+        this.competencyPassbookService = competencyPassbookService;
     }
 
     @Override
@@ -97,6 +101,8 @@ public class AssessmentServiceImpl implements AssessmentService {
         result.put("blank", score.blank());
         result.put("total", score.correct() + score.incorrect() + score.blank());
         result.put("passPercent", 60);
+        // competency-level passbook update (never throws); comment out to disable
+        result.put("passbook", competencyPassbookService.recordLevel(userId, request, result));
         return result;
     }
 

@@ -1,10 +1,12 @@
 package org.aastrika.service.impl;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.aastrika.client.ContentClient;
+import org.aastrika.config.CompetencyPassbookAsyncConfig;
 import org.aastrika.dto.request.AcquiredDetail;
 import org.aastrika.dto.request.AssessmentSubmitRequest;
 import org.aastrika.dto.request.CompetencyDetail;
@@ -14,6 +16,7 @@ import org.aastrika.service.AssessmentInfoService;
 import org.aastrika.service.CompetencyPassbookService;
 import org.aastrika.service.PassbookService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -24,13 +27,18 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * Competency-level passbook update for assessment submit.
  *
- * <p>Only competency courses ({@code competency: true}) are handled here: each depth-1 child of such a
- * course is one level assessment, and the child's {@code index} is the level. Normal courses are
- * recorded by the course-completion flow, not here.
+ * <p>Two flows, chosen by the course's {@code competency} flag:
+ * <ul>
+ *   <li>Self-assessment ({@code competency: true}): each top-level child of the course is one level
+ *       assessment and the child's {@code index} is the level; one {@code selfAssessment} entry for
+ *       {@code competencies_v1[0]}.</li>
+ *   <li>Course (anything else): one {@code course} entry for every competency + {@code level} listed in
+ *       {@code competencies_v1}, one {@link PassbookService#updatePassbook} call each.</li>
+ * </ul>
  *
- * <p>Flow: passed? → course hierarchy → competency course? → child index (level) →
- * {@code competencies_v1[0]} (competency) → {@link PassbookService#updatePassbook}. Every outcome is
- * returned as a status; nothing is thrown back to the submit.
+ * <p>Flow: passed? → courseId? → course hierarchy → self-assessment or course flow →
+ * {@link PassbookService#updatePassbook}. Runs asynchronously after submit; every outcome is logged as
+ * a status and nothing is thrown back to the submit.
  */
 @Service
 @Slf4j
@@ -39,7 +47,8 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final String TYPE_NAME = "competency";
-    private static final String ACQUIRED_CHANNEL = "selfAssessment";
+    private static final String SELF_ASSESSMENT_CHANNEL = "selfAssessment";
+    private static final String COURSE_CHANNEL = "course";
     private static final String ALREADY_EXISTS_MESSAGE = "Passbook entry already exist";
 
     // Response statuses
@@ -64,118 +73,194 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
     }
 
     @Override
-    public Map<String, Object> recordLevel(String userId, AssessmentSubmitRequest request, Map<String, Object> score) {
+    @Async(CompetencyPassbookAsyncConfig.EXECUTOR)
+    public void recordCompetencyPassbook(String userId, AssessmentSubmitRequest assessmentSubmitRequest, Map<String, Object> score) {
+        Map<String, Object> outcome = processCompetencyPassbook(userId, assessmentSubmitRequest, score);
+        log.info("Competency passbook outcome: userId={}, contentId={}, courseId={}: {}",
+                userId, assessmentSubmitRequest.getIdentifier(), assessmentSubmitRequest.getCourseId(), outcome);
+    }
+
+    private Map<String, Object> processCompetencyPassbook(String userId, AssessmentSubmitRequest assessmentSubmitRequest, Map<String, Object> score) {
         try {
-            double result = score.get("result") instanceof Number n ? n.doubleValue() : 0d;
-            // 1) passed? (pass percentage comes from the request, as the proxy does today)
-            double passPercentage = request.getPassPercentage() == null ? defaultPassPercentage : request.getPassPercentage();
-            if (result < passPercentage) {
-                return status(NOT_PASSED, "Score " + result + " is below pass percentage " + passPercentage);
+            Object scoreValue = score.get("result");
+            double scorePercent = scoreValue instanceof Number number ? number.doubleValue() : 0d;
+            double passPercentage = assessmentSubmitRequest.getPassPercentage() == null ? defaultPassPercentage
+                    : assessmentSubmitRequest.getPassPercentage();
+
+            if (scorePercent < passPercentage) {
+                return status(NOT_PASSED, "Score " + scorePercent + " is below pass percentage " + passPercentage);
             }
 
-            String courseId = request.getCourseId();
-            String contentId = request.getIdentifier();
+            String courseId = assessmentSubmitRequest.getCourseId();
+            String contentId = assessmentSubmitRequest.getIdentifier();
             if (courseId == null || courseId.isBlank()) {
                 return status(NOT_APPLICABLE, "courseId not provided in the request");
             }
 
-            // 2) course hierarchy
-            Map<String, Object> course = contentClient.getHierarchyContent(courseId);
-            if (course == null) {
+            Map<String, Object> hierarchyContent = contentClient.getHierarchyContent(courseId);
+
+            if (hierarchyContent == null) {
                 return failed(userId, contentId, "Course hierarchy not found for " + courseId);
             }
 
-            // 3) competency course? normal courses belong to the course-completion flow
-            if (!Boolean.TRUE.equals(course.get("competency"))) {
-                return status(NOT_APPLICABLE, "Course " + courseId + " is not a competency course");
+            if (hierarchyContent.containsKey("competency") && Boolean.TRUE.equals(hierarchyContent.get("competency"))) {
+                return processSelfAssessmentLevel(userId, assessmentSubmitRequest, hierarchyContent, courseId);
+            } else {
+                return processCourseLevels(userId, hierarchyContent, courseId);
             }
-
-            // 4) level = index of the assessment among the course's depth-1 children
-            Integer level = findLevel(course, contentId);
-            if (level == null) {
-                return failed(userId, contentId,
-                        "Assessment " + contentId + " is not a depth-1 child of course " + courseId);
-            }
-
-            // 5) competency from competencies_v1 (a JSON string)
-            Map<String, Object> competency = firstCompetency(course.get("competencies_v1"));
-            if (competency == null || competency.get("competencyId") == null) {
-                return failed(userId, contentId, "competencies_v1 missing on course " + courseId);
-            }
-            String competencyId = String.valueOf(competency.get("competencyId"));
-            String competencyName = competency.get("competencyName") == null
-                    ? "" : String.valueOf(competency.get("competencyName"));
 
             // attempt row in user_assessment_info, moved from the UI proxy (never throws); commented out for testing
             // assessmentInfoService.save(userId, request, score);
 
-            // 6) add the passbook entry (existing passbook rules apply: typeName, duplicates, createdBy)
-            PassbookUpdateRequest passbookRequest =
-                    buildRequest(userId, competencyId, competencyName, level, courseId, contentId);
-            try {
-                passbookService.updatePassbook(userId, passbookRequest);
-            } catch (ApiException e) {
-                // 7) duplicate: same competency + level + course already recorded
-                if (ALREADY_EXISTS_MESSAGE.equals(e.getMessage())) {
-                    return level(status(ALREADY_EXISTS, ALREADY_EXISTS_MESSAGE), competencyId, level);
-                }
-                throw e;
-            }
-            log.info("Passbook level added: userId={}, competencyId={}, level={}, courseId={}",
-                    userId, competencyId, level, courseId);
-            return level(status(ADDED, "Passbook entry added"), competencyId, level);
         } catch (RuntimeException e) {
-            return failed(userId, request.getIdentifier(), "Passbook update failed: " + e.getMessage());
+            return failed(userId, assessmentSubmitRequest.getIdentifier(), "Passbook update failed: " + e.getMessage());
         }
     }
 
-    /** Index of {@code contentId} among the course's depth-1 children, or null if not found. */
-    @SuppressWarnings("unchecked")
-    private static Integer findLevel(Map<String, Object> course, String contentId) {
-        Object children = course.get("children");
-        if (!(children instanceof List<?> list)) {
-            return null;
+    /** Self-assessment course: one selfAssessment row, level = index of the assessment among top-level children. */
+    private Map<String, Object> processSelfAssessmentLevel(String userId, AssessmentSubmitRequest assessmentSubmitRequest,
+                                                           Map<String, Object> hierarchyContent, String courseId) {
+        String contentId = assessmentSubmitRequest.getIdentifier();
+        // 4) level = index of the assessment among the course's top-level children
+        Integer competencyLevel = findSelfAssessmentLevel(hierarchyContent, contentId);
+        if (competencyLevel == null) {
+            return failed(userId, contentId,
+                    "Assessment " + contentId + " is not a top-level child of course " + courseId);
         }
-        for (Object item : list) {
-            if (!(item instanceof Map<?, ?> rawChild)) {
+
+        // 5) competency = first entry of competencies_v1
+        List<Map<String, Object>> competenciesV1List = parseCompetenciesV1(hierarchyContent.get("competencies_v1"));
+        Map<String, Object> competencyV1 = competenciesV1List.isEmpty() ? null : competenciesV1List.get(0);
+        if (competencyV1 == null || competencyV1.get("competencyId") == null) {
+            return failed(userId, contentId, "competencies_v1 missing on course " + courseId);
+        }
+        String competencyId = String.valueOf(competencyV1.get("competencyId"));
+        String competencyName = toText(competencyV1.get("competencyName"));
+
+        // 6) add the passbook entry (existing passbook rules apply: typeName, duplicates, createdBy)
+        Map<String, Object> acquiredDetailsParams = new LinkedHashMap<>();
+        acquiredDetailsParams.put("competencyName", competencyName);
+        acquiredDetailsParams.put("courseId", courseId);
+        acquiredDetailsParams.put("ResourseId", contentId); // key spelled as in existing passbook rows
+        return addPassbookEntry(userId, SELF_ASSESSMENT_CHANNEL, competencyId, competencyName,
+                String.valueOf(competencyLevel), acquiredDetailsParams);
+    }
+
+    /** Normal course: one "course" row for every competency + level listed in competencies_v1. */
+    private Map<String, Object> processCourseLevels(String userId, Map<String, Object> hierarchyContent, String courseId) {
+        List<Map<String, Object>> competenciesV1List = parseCompetenciesV1(hierarchyContent.get("competencies_v1"));
+        if (competenciesV1List.isEmpty()) {
+            return failed(userId, courseId, "competencies_v1 missing on course " + courseId);
+        }
+        String courseName = toText(hierarchyContent.get("name"));
+        List<Map<String, Object>> levels = new ArrayList<>();
+        for (Map<String, Object> competencyV1 : competenciesV1List) {
+            Object competencyId = competencyV1.get("competencyId");
+            Object competencyLevel = competencyV1.get("level");
+            if (competencyId == null || competencyLevel == null) {
+                levels.add(status(FAILED, "competencyId or level missing in competencies_v1 entry " + competencyV1));
                 continue;
             }
-            Map<String, Object> child = (Map<String, Object>) rawChild;
-            if (contentId.equals(child.get("identifier"))
-                    && child.get("depth") instanceof Number depth && depth.intValue() == 1
-                    && child.get("index") instanceof Number index) {
+            Map<String, Object> acquiredDetailsParams = new LinkedHashMap<>();
+            acquiredDetailsParams.put("courseId", courseId);
+            acquiredDetailsParams.put("courseName", courseName);
+            levels.add(addPassbookEntry(userId, COURSE_CHANNEL, String.valueOf(competencyId),
+                    toText(competencyV1.get("competencyName")), String.valueOf(competencyLevel), acquiredDetailsParams));
+        }
+        Map<String, Object> courseLevelsResult = status(overall(levels), levels.size() + " competency level(s) processed");
+        courseLevelsResult.put("levels", levels);
+        return courseLevelsResult;
+    }
+
+    /** ADDED if any level was added, ALREADY_EXISTS if every level already existed, otherwise FAILED. */
+    private static String overall(List<Map<String, Object>> levels) {
+        if (levels.stream().anyMatch(l -> ADDED.equals(l.get("status")))) {
+            return ADDED;
+        }
+        return levels.stream().allMatch(l -> ALREADY_EXISTS.equals(l.get("status"))) ? ALREADY_EXISTS : FAILED;
+    }
+
+    /** Adds one passbook row; a duplicate comes back as ALREADY_EXISTS, any other rejection as FAILED. */
+    private Map<String, Object> addPassbookEntry(String userId, String acquiredChannel, String competencyId,
+                                                 String competencyName, String competencyLevel, Map<String, Object> acquiredDetailsParams) {
+        try {
+            passbookService.updatePassbook(userId,
+                    buildRequest(userId, acquiredChannel, competencyId, competencyName, competencyLevel, acquiredDetailsParams));
+        } catch (ApiException e) {
+            // 7) duplicate: same competency + level + course already recorded
+            if (ALREADY_EXISTS_MESSAGE.equals(e.getMessage())) {
+                return addCompetencyLevel(status(ALREADY_EXISTS, ALREADY_EXISTS_MESSAGE), competencyId, competencyLevel);
+            }
+            log.warn("Passbook level not added: userId={}, channel={}, competencyId={}, level={}: {}",
+                    userId, acquiredChannel, competencyId, competencyLevel, e.getMessage());
+            return addCompetencyLevel(status(FAILED, "Passbook update failed: " + e.getMessage()), competencyId, competencyLevel);
+        }
+        log.info("Passbook level added: userId={}, channel={}, competencyId={}, level={}",
+                userId, acquiredChannel, competencyId, competencyLevel);
+        return addCompetencyLevel(status(ADDED, "Passbook entry added"), competencyId, competencyLevel);
+    }
+
+    /** Index of {@code contentId} among the course's top-level children, or null if not found. */
+    @SuppressWarnings("unchecked")
+    private static Integer findSelfAssessmentLevel(Map<String, Object> hierarchyContent, String contentId) {
+        // Data: hierarchyContent is result -> content of the hierarchy response
+        //  (GET /content/v3/hierarchy/{courseId}?hierarchyType=detail, via ContentClient.getHierarchyContent).
+        //  For a self-assessment (competency: true) course, result -> content -> children holds the level
+        //  assessments: each child's identifier is the assessment id (the request's identifier) and its
+        //  index is the competency level, e.g.
+        //  "result": { "content": { "competency": true, "children": [
+        //      { "identifier": "do_...", "index": 1, ... },   <- level 1 assessment
+        //      { "identifier": "do_...", "index": 2, ... } ] } }
+        // TODO: only result -> content -> children (top level) is searched. Confirm with the content
+        //  whether a level assessment can sit deeper (e.g. inside a unit: children -> children); if so,
+        //  switch to a recursive search of children.
+        Object competencyChildren = hierarchyContent.get("children");
+        if (!(competencyChildren instanceof List<?> competencyChildrenList)) {
+            return null;
+        }
+        for (Object competencyChild : competencyChildrenList) {
+            if (!(competencyChild instanceof Map<?, ?> rawChild)) {
+                continue;
+            }
+            Map<String, Object> competencyChildMap = (Map<String, Object>) rawChild;
+            if (contentId.equals(competencyChildMap.get("identifier"))
+                    && competencyChildMap.get("index") instanceof Number index) {
                 return index.intValue();
             }
         }
         return null;
     }
 
-    /** First entry of {@code competencies_v1}, which the content service stores as a JSON string. */
-    private static Map<String, Object> firstCompetency(Object competenciesV1) {
-        if (competenciesV1 == null || String.valueOf(competenciesV1).isBlank()) {
-            return null;
-        }
+    /**
+     * All entries of {@code competencies_v1}. The hierarchy returns it either as a stringified JSON array
+     * or as a JSON array (already deserialized into a List); both become a list of entry maps.
+     */
+    private static List<Map<String, Object>> parseCompetenciesV1(Object competenciesV1) {
+        TypeReference<List<Map<String, Object>>> listOfEntries = new TypeReference<>() { };
         try {
-            List<Map<String, Object>> list = MAPPER.readValue(String.valueOf(competenciesV1),
-                    new TypeReference<List<Map<String, Object>>>() { });
-            return list.isEmpty() ? null : list.get(0);
+            if (competenciesV1 instanceof String json) {
+                return json.isBlank() ? List.of() : MAPPER.readValue(json, listOfEntries);
+            }
+            if (competenciesV1 instanceof List<?> array) {
+                return MAPPER.convertValue(array, listOfEntries);
+            }
+            if (competenciesV1 != null) {
+                log.warn("Unexpected competencies_v1 type {}: {}", competenciesV1.getClass().getSimpleName(), competenciesV1);
+            }
+            return List.of();
         } catch (Exception e) {
             log.warn("Unparseable competencies_v1: {}", competenciesV1);
-            return null;
+            return List.of();
         }
     }
 
-    private static PassbookUpdateRequest buildRequest(String userId, String competencyId, String competencyName,
-                                                      int level, String courseId, String contentId) {
-        Map<String, Object> acquiredParams = new LinkedHashMap<>();
-        acquiredParams.put("competencyName", competencyName);
-        acquiredParams.put("courseId", courseId);
-        acquiredParams.put("ResourseId", contentId); // key spelled as in existing passbook rows
-
+    private static PassbookUpdateRequest buildRequest(String userId, String acquiredChannel, String competencyId,
+                                                      String competencyName, String level,
+                                                      Map<String, Object> acquiredDetailsParams) {
         AcquiredDetail acquired = new AcquiredDetail();
-        acquired.setAcquiredChannel(ACQUIRED_CHANNEL);
-        acquired.setCompetencyLevelId(String.valueOf(level));
-        acquired.setAdditionalParams(acquiredParams); // effectiveDate left null → passbook defaults to now
+        acquired.setAcquiredChannel(acquiredChannel);
+        acquired.setCompetencyLevelId(level);
+        acquired.setAdditionalParams(acquiredDetailsParams); // effectiveDate left null → passbook defaults to now
 
         CompetencyDetail detail = new CompetencyDetail();
         detail.setCompetencyId(competencyId);
@@ -186,17 +271,21 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
                 new PassbookUpdateRequest.Payload(userId, TYPE_NAME, List.of(detail)));
     }
 
-    private static Map<String, Object> status(String status, String message) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("status", status);
-        out.put("message", message);
-        return out;
+    private static String toText(Object value) {
+        return value == null ? "" : String.valueOf(value);
     }
 
-    private static Map<String, Object> level(Map<String, Object> out, String competencyId, int level) {
-        out.put("competencyId", competencyId);
-        out.put("competencyLevelId", String.valueOf(level));
-        return out;
+    private static Map<String, Object> status(String status, String message) {
+        Map<String, Object> statusResult = new LinkedHashMap<>();
+        statusResult.put("status", status);
+        statusResult.put("message", message);
+        return statusResult;
+    }
+
+    private static Map<String, Object> addCompetencyLevel(Map<String, Object> competencyLevelResult, String competencyId, String competencyLevel) {
+        competencyLevelResult.put("competencyId", competencyId);
+        competencyLevelResult.put("competencyLevelId", competencyLevel);
+        return competencyLevelResult;
     }
 
     private static Map<String, Object> failed(String userId, String contentId, String message) {

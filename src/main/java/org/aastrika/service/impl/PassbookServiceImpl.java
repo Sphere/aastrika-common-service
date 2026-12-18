@@ -2,8 +2,7 @@ package org.aastrika.service.impl;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -28,6 +27,7 @@ import org.aastrika.entity.UserPassbook;
 import org.aastrika.entity.UserPassbookKey;
 import org.aastrika.exception.ApiException;
 import org.aastrika.repository.UserPassbookRepository;
+import org.aastrika.service.CompetencyCertificateService;
 import org.aastrika.service.PassbookService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -42,9 +42,13 @@ public class PassbookServiceImpl implements PassbookService {
     private static final String READ_API_ID = "user.passbook.read";
     private static final String ADMIN_READ_API_ID = "user.passbook.admin.read";
     private static final String ADD_API_ID = "user.passbook.add";
+    private static final String COMPETENCY_TYPE_NAME = "competency";
 
-    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    // Zone-less inputs are read as UTC and createdDate is written as UTC with milliseconds, matching
+    // sb-cb-ext (its JVM runs in UTC). Existing user_passbook_v2 rows were written that way.
     private static final DateTimeFormatter SQL_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter CREATED_DATE =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
     // Sorts a competency's acquired entries newest-first by effectiveDate; nulls sort last.
     private static final Comparator<Map<String, Object>> BY_EFFECTIVE_DATE_DESC =
@@ -52,14 +56,20 @@ public class PassbookServiceImpl implements PassbookService {
                     Comparator.nullsLast(Comparator.reverseOrder()));
 
     private final UserPassbookRepository userPassbookRepository;
+    private final CompetencyCertificateService competencyCertificateService;
     private final List<String> supportedTypeNames;
+    private final boolean competencyCertificateEnabled;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public PassbookServiceImpl(
             UserPassbookRepository userPassbookRepository,
-            @Value("${passbook.supported-type-names:competency}") List<String> supportedTypeNames) {
+            CompetencyCertificateService competencyCertificateService,
+            @Value("${passbook.supported-type-names:competency}") List<String> supportedTypeNames,
+            @Value("${competency-certificate.enabled:false}") boolean competencyCertificateEnabled) {
         this.userPassbookRepository = userPassbookRepository;
+        this.competencyCertificateService = competencyCertificateService;
         this.supportedTypeNames = supportedTypeNames;
+        this.competencyCertificateEnabled = competencyCertificateEnabled;
     }
 
     @Override
@@ -94,7 +104,7 @@ public class PassbookServiceImpl implements PassbookService {
             }
         }
 
-        String createdDate = OffsetDateTime.now(IST).toString();
+        String createdDate = CREATED_DATE.format(Instant.now());
         List<UserPassbook> entities = new ArrayList<>();
         for (CompetencyDetail detail : payload.getCompetencyDetails()) {
             entities.add(toEntity(payload.getUserId(), payload.getTypeName(), actingUserId, createdDate, detail));
@@ -103,6 +113,12 @@ public class PassbookServiceImpl implements PassbookService {
         rejectExistingDuplicates(payload.getUserId(), payload.getTypeName(), entities);
 
         userPassbookRepository.saveAll(entities);
+
+        // Async: never delays or fails this response. Only the payload's competencies are evaluated.
+        // Gated by competency-certificate.enabled.
+        if (competencyCertificateEnabled && COMPETENCY_TYPE_NAME.equals(payload.getTypeName())) {
+            competencyCertificateService.processAsync(payload.getUserId(), seenCompetencyIds);
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("insertedCount", entities.size());
@@ -180,6 +196,7 @@ public class PassbookServiceImpl implements PassbookService {
         }
     }
 
+    /** Missing → now; ISO-8601 with a zone/offset → as given; zone-less → UTC (as sb-cb-ext did). */
     private Instant parseEffectiveDate(String value) {
         if (value == null || value.isBlank()) {
             return Instant.now();
@@ -191,7 +208,7 @@ public class PassbookServiceImpl implements PassbookService {
         }
         for (DateTimeFormatter formatter : List.of(DateTimeFormatter.ISO_LOCAL_DATE_TIME, SQL_TIMESTAMP)) {
             try {
-                return LocalDateTime.parse(value, formatter).atZone(IST).toInstant();
+                return LocalDateTime.parse(value, formatter).atZone(ZoneOffset.UTC).toInstant();
             } catch (DateTimeParseException ignored) {
                 // try the next format
             }

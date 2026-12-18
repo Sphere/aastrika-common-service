@@ -25,7 +25,14 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
 - **Ratings** — upsert emits a Kafka event; an in-service consumer aggregates ratings (replacing an
   external Flink job); plus summary and paginated-review reads.
 - **Cohorts** — active-users and auto-enrollment batches.
-- **Assessment** — assessment submission with external user/content validation.
+- **Assessment** — assessment submission with external user/content validation. On a passed
+  assessment with a `courseId`, submit also records competency passbook entries via
+  `CompetencyPassbookService` — one line in `AssessmentServiceImpl.submitAssessment`, run
+  asynchronously on `CompetencyPassbookAsyncConfig`'s executor; the outcome is logged, not returned
+  in the response, and never thrown. A `competency: true` course adds one `selfAssessment` entry
+  (level = the assessment's `index` among the course's top-level children); any other course adds
+  one `course` entry per competency + `level` listed in its `competencies_v1`. The course-completion
+  flow may also write `course` entries; the passbook's duplicate check returns ALREADY_EXISTS then.
 - **Public search** — unauthenticated course search over the composite-search Elasticsearch index
   (`POST /publicSearch/getcourse`), migrated from the course-recommendation service.
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,

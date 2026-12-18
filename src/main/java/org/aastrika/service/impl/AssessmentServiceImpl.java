@@ -23,6 +23,8 @@ import org.aastrika.entity.UserQuizSummary;
 import org.aastrika.entity.UserQuizSummaryKey;
 import org.aastrika.exception.ApiException;
 import org.aastrika.service.AssessmentService;
+import org.aastrika.service.CompetencyPassbookService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.cassandra.core.CassandraBatchOperations;
 import org.springframework.data.cassandra.core.CassandraTemplate;
 import org.springframework.http.HttpStatus;
@@ -57,12 +59,18 @@ public class AssessmentServiceImpl implements AssessmentService {
     private final UserSearchClient userSearchClient;
     private final ContentClient contentClient;
     private final CassandraTemplate cassandraTemplate;
+    private final CompetencyPassbookService competencyPassbookService;
+    private final double defaultPassPercentage;
 
     public AssessmentServiceImpl(UserSearchClient userSearchClient, ContentClient contentClient,
-                                 CassandraTemplate cassandraTemplate) {
+                                 CassandraTemplate cassandraTemplate,
+                                 CompetencyPassbookService competencyPassbookService,
+                                 @Value("${assessment.default-pass-percentage:60}") double defaultPassPercentage) {
         this.userSearchClient = userSearchClient;
         this.contentClient = contentClient;
         this.cassandraTemplate = cassandraTemplate;
+        this.competencyPassbookService = competencyPassbookService;
+        this.defaultPassPercentage = defaultPassPercentage;
     }
 
     @Override
@@ -96,7 +104,15 @@ public class AssessmentServiceImpl implements AssessmentService {
         result.put("inCorrect", score.incorrect());
         result.put("blank", score.blank());
         result.put("total", score.correct() + score.incorrect() + score.blank());
-        result.put("passPercent", 60);
+        // pass percent from the request (the assessment's own pass mark), else the configured default
+        result.put("passPercent", request.getPassPercentage() == null
+                ? defaultPassPercentage : request.getPassPercentage());
+
+        // competency-level passbook update, async (outcome is logged, not returned); comment out to disable
+        // pass a copy of result: the async thread reads it while this thread returns result for the response,
+        // and LinkedHashMap is not thread-safe, so each thread gets its own map
+        competencyPassbookService.recordCompetencyPassbook(userId, request, new LinkedHashMap<>(result));
+        log.info("Assessment submit done - passbook update is running on");
         return result;
     }
 

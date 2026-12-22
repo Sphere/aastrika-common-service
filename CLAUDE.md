@@ -38,6 +38,11 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,
   then a `profiledetails` rewrite, PUBLIC role assignment and a data-sync. Not atomic — the
   learner-service step is irreversible once it succeeds.
+- **Learner path** — `GET`/`POST /learnerpath`, migrated as-is from sb-cb-ext (`org.sunbird.learnerPath`):
+  upsert of `sunbird.asha_learnerpath`, and a read that merges those rows with the user's
+  `user_passbook_v2` entries. sb-cb-ext's quirks are copied on purpose (listed in
+  `LearnerPathServiceImpl`'s javadoc) until they are reviewed; dates convert in UTC, the sb-cb-ext pod's zone.
+  Both the upsert and the read (HashSet merge) are exactly as in sb-cb-ext.
 
 Persists to **PostgreSQL** (JPA) and **Cassandra** (Spring Data), and produces/consumes events over
 **Kafka**. Integrates with external content, user, and course services over HTTP.
@@ -93,7 +98,7 @@ org.aastrika
 - Use `jakarta.*` imports — **never** `javax.*` (Spring Boot 3.4.2 / Jakarta EE baseline).
 - Controllers are thin: `@RestController`, **constructor-inject the service interface** (not the impl),
   return `ResponseEntity<AppResponse<T>>`, and contain no business logic.
-  **Three documented exceptions:**
+  **Four documented exceptions:**
   - `PublicSearchController` (`POST /publicSearch/getcourse`) returns the raw `CourseSearchResponse` —
     it is a drop-in replacement for the recommendation service's endpoint, so its body must stay
     byte-compatible for existing callers.
@@ -106,6 +111,11 @@ org.aastrika
     `List<BulkRatingSummaryResponse>` — migrated from the recommendation service's
     `Controller.getRatings`, and an existing external caller consumes this flat unwrapped array and
     cannot be changed to parse the envelope.
+  - `LearnerPathController` (`GET`/`POST /learnerpath`) returns the raw `LearnerPathDto` / list, and
+    an empty `404` when the read finds nothing — migrated from sb-cb-ext, and the ui-proxy
+    `learnerPathV2` route wraps that raw body as `{data, status}` for its callers. As in the source,
+    `userid` comes from the body/query (the ui-proxy checks it against the session), not from the
+    `x-authenticated-userid` header.
 
   Do not add the envelope to any of these. Do not add further exceptions without the same kind
   of justification (an existing caller that cannot be changed).

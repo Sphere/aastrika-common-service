@@ -40,8 +40,6 @@ public class AssessmentServiceImpl implements AssessmentService {
 
     private static final String API_ID = "api.assessment.submit";
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-    private static final BigDecimal PASS_PERCENT = BigDecimal.valueOf(60);
-    private static final float ASSESSMENT_PASS_SCORE = 60.0f;
 
     // Scoring keys (question payload)
     private static final String QUESTION_TYPE = "questionType";
@@ -84,6 +82,9 @@ public class AssessmentServiceImpl implements AssessmentService {
         ScoreResult score = validateAssessment(request.getQuestions());
 
         boolean isAssessment = Boolean.TRUE.equals(request.getIsAssessment());
+        // the assessment's own pass mark from the request, else the configured default
+        double passPercentage = request.getPassPercentage() == null
+                ? defaultPassPercentage : request.getPassPercentage();
 
         // 3) resolve parent + parent content type via the content service hierarchy
         String parentId = contentClient.getParentIdentifier(request.getIdentifier());
@@ -92,9 +93,9 @@ public class AssessmentServiceImpl implements AssessmentService {
 
         // 4) persist (assessment or quiz path)
         if (isAssessment) {
-            persistAssessment(rootOrg, userId, request, parentId, parentContentType, score);
+            persistAssessment(rootOrg, userId, request, parentId, parentContentType, score, passPercentage);
         } else {
-            persistQuiz(rootOrg, userId, request, score);
+            persistQuiz(rootOrg, userId, request, score, passPercentage);
         }
 
         // 5) raw score summary (unchanged client contract)
@@ -104,9 +105,7 @@ public class AssessmentServiceImpl implements AssessmentService {
         result.put("inCorrect", score.incorrect());
         result.put("blank", score.blank());
         result.put("total", score.correct() + score.incorrect() + score.blank());
-        // pass percent from the request (the assessment's own pass mark), else the configured default
-        result.put("passPercent", request.getPassPercentage() == null
-                ? defaultPassPercentage : request.getPassPercentage());
+        result.put("passPercent", passPercentage);
 
         // competency-level passbook update, async (outcome is logged, not returned); comment out to disable
         // pass a copy of result: the async thread reads it while this thread returns result for the response,
@@ -119,7 +118,8 @@ public class AssessmentServiceImpl implements AssessmentService {
     // ----------------- persistence -----------------
 
     private void persistAssessment(String rootOrg, String userId, AssessmentSubmitRequest request,
-                                   String parentId, String parentContentType, ScoreResult score) {
+                                   String parentId, String parentContentType, ScoreResult score,
+                                   double passPercentage) {
         Instant now = Instant.now();
         UserAssessmentMaster master = new UserAssessmentMaster();
         master.setKey(new UserAssessmentMasterKey(rootOrg, now, parentId,
@@ -129,13 +129,13 @@ public class AssessmentServiceImpl implements AssessmentService {
         master.setIncorrectCount(score.incorrect());
         master.setNotAnsweredCount(score.blank());
         master.setParentContentType(parentContentType);
-        master.setPassPercent(PASS_PERCENT);
+        master.setPassPercent(BigDecimal.valueOf(passPercentage));
         master.setSourceId(request.getIdentifier());
         master.setSourceTitle(request.getTitle());
         master.setUserId(userId);
 
         UserAssessmentSummary summary = buildSummary(rootOrg, userId, request.getIdentifier(),
-                parentContentType, (float) score.result(), now);
+                parentContentType, (float) score.result(), passPercentage, now);
 
         CassandraBatchOperations batch = cassandraTemplate.batchOps();
         batch.insert(master);
@@ -147,7 +147,8 @@ public class AssessmentServiceImpl implements AssessmentService {
 
     /** Summary upsert logic — only for course assessments; null means "don't write the summary". */
     private UserAssessmentSummary buildSummary(String rootOrg, String userId, String contentId,
-                                               String parentContentType, float result, Instant now) {
+                                               String parentContentType, float result,
+                                               double passPercentage, Instant now) {
         if (!"course".equalsIgnoreCase(parentContentType)) {
             return null;
         }
@@ -156,12 +157,12 @@ public class AssessmentServiceImpl implements AssessmentService {
 
         UserAssessmentSummary summary = new UserAssessmentSummary();
         summary.setKey(key);
-        summary.setFirstMaxScore(result);
-        summary.setFirstMaxScoreDate(now);
+        summary.setMaxScore(result);
+        summary.setMaxScoreDate(now);
 
         if (existing != null) {
             // only rewrite when this attempt beats the recorded max; keep the original first-pass
-            if (existing.getFirstMaxScore() != null && existing.getFirstMaxScore() < result) {
+            if (existing.getMaxScore() != null && existing.getMaxScore() < result) {
                 summary.setFirstPassedScore(existing.getFirstPassedScore());
                 summary.setFirstPassedScoreDate(existing.getFirstPassedScoreDate());
                 return summary;
@@ -169,14 +170,15 @@ public class AssessmentServiceImpl implements AssessmentService {
             return null;
         }
         // first attempt: record a first-pass only if it passed
-        if (result > ASSESSMENT_PASS_SCORE) {
+        if (result >= passPercentage) {
             summary.setFirstPassedScore(result);
             summary.setFirstPassedScoreDate(now);
         }
         return summary;
     }
 
-    private void persistQuiz(String rootOrg, String userId, AssessmentSubmitRequest request, ScoreResult score) {
+    private void persistQuiz(String rootOrg, String userId, AssessmentSubmitRequest request, ScoreResult score,
+                             double passPercentage) {
         Instant now = Instant.now();
         UserQuizMaster quiz = new UserQuizMaster();
         quiz.setKey(new UserQuizMasterKey(rootOrg, now, BigDecimal.valueOf(score.result()), Uuids.timeBased()));
@@ -184,7 +186,7 @@ public class AssessmentServiceImpl implements AssessmentService {
         quiz.setDateCreated(startOfDay(now));
         quiz.setIncorrectCount(score.incorrect());
         quiz.setNotAnsweredCount(score.blank());
-        quiz.setPassPercent(PASS_PERCENT);
+        quiz.setPassPercent(BigDecimal.valueOf(passPercentage));
         quiz.setSourceId(request.getIdentifier());
         quiz.setSourceTitle(request.getTitle());
         quiz.setUserId(userId);

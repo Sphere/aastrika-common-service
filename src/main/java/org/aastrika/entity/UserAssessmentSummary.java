@@ -11,8 +11,8 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Maps {@code sunbird.user_assessment_summary} — per (user, content) roll-up tracking the first
- * max score and the first passing score for course assessments.
+ * Maps {@code sunbird.user_assessment_summary} — per (user, content) roll-up tracking the max
+ * score across attempts and the first passing score for course assessments.
  */
 @Table("user_assessment_summary")
 @Getter
@@ -24,10 +24,10 @@ public class UserAssessmentSummary {
     private UserAssessmentSummaryKey key;
 
     @Column("max_score")
-    private Float firstMaxScore;
+    private Float maxScore;
 
     @Column("max_score_date")
-    private Instant firstMaxScoreDate;
+    private Instant maxScoreDate;
 
     @Column("first_passed_score")
     private Float firstPassedScore;

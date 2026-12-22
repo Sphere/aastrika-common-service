@@ -28,6 +28,7 @@ public class CompetencyDetail {
     @Valid
     private AcquiredDetail acquiredDetails;
 
+//    TODO: we need to remove it later when we start processing  competency name through AcquiredDetail additionalParams
     @JsonProperty("additionalParams")
     private Map<String, String> additionalParams;
 }

@@ -40,4 +40,12 @@ public class AssessmentSubmitRequest {
     @JsonProperty("title")
     @NotBlank
     private String title;
+
+    /** Optional: course of the assessment; used only for the competency passbook update. */
+    @JsonProperty("courseId")
+    private String courseId;
+
+    /** Optional: pass threshold sent by the client (default 60); used only for the competency passbook update. */
+    @JsonProperty("passPercentage")
+    private Double passPercentage;
 }

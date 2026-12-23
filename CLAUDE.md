@@ -33,6 +33,10 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
   (level = the assessment's `index` among the course's top-level children); any other course adds
   one `course` entry per competency + `level` listed in its `competencies_v1`. The course-completion
   flow may also write `course` entries; the passbook's duplicate check returns ALREADY_EXISTS then.
+  Every submit with a `courseId` and `batchId` also upserts one learner path row via
+  `LearnerPathAssessmentService` (same executor, one line, logged and never thrown): first
+  `competencies_v1` entry, `selfAssessment` (level = index) or `course` (level from the entry),
+  100 / Pass when passed, else score / Fail; `attemptcount` comes from `insertOrUpdate`.
 - **Public search** — unauthenticated course search over the composite-search Elasticsearch index
   (`POST /publicSearch/getcourse`), migrated from the course-recommendation service.
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,

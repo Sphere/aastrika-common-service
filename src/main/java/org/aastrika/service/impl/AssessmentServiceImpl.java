@@ -24,6 +24,7 @@ import org.aastrika.entity.UserQuizSummaryKey;
 import org.aastrika.exception.ApiException;
 import org.aastrika.service.AssessmentService;
 import org.aastrika.service.CompetencyPassbookService;
+import org.aastrika.service.LearnerPathAssessmentService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.cassandra.core.CassandraBatchOperations;
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -58,16 +59,19 @@ public class AssessmentServiceImpl implements AssessmentService {
     private final ContentClient contentClient;
     private final CassandraTemplate cassandraTemplate;
     private final CompetencyPassbookService competencyPassbookService;
+    private final LearnerPathAssessmentService learnerPathAssessmentService;
     private final double defaultPassPercentage;
 
     public AssessmentServiceImpl(UserSearchClient userSearchClient, ContentClient contentClient,
                                  CassandraTemplate cassandraTemplate,
                                  CompetencyPassbookService competencyPassbookService,
+                                 LearnerPathAssessmentService learnerPathAssessmentService,
                                  @Value("${assessment.default-pass-percentage:60}") double defaultPassPercentage) {
         this.userSearchClient = userSearchClient;
         this.contentClient = contentClient;
         this.cassandraTemplate = cassandraTemplate;
         this.competencyPassbookService = competencyPassbookService;
+        this.learnerPathAssessmentService = learnerPathAssessmentService;
         this.defaultPassPercentage = defaultPassPercentage;
     }
 
@@ -107,11 +111,14 @@ public class AssessmentServiceImpl implements AssessmentService {
         result.put("total", score.correct() + score.incorrect() + score.blank());
         result.put("passPercent", passPercentage);
 
+        // learner path row for this attempt, async (outcome is logged, not returned); own copy of result, as below
+        learnerPathAssessmentService.recordCompetencyLearnerPath(userId, request, new LinkedHashMap<>(result));
+
         // competency-level passbook update, async (outcome is logged, not returned); comment out to disable
         // pass a copy of result: the async thread reads it while this thread returns result for the response,
         // and LinkedHashMap is not thread-safe, so each thread gets its own map
         competencyPassbookService.recordCompetencyPassbook(userId, request, new LinkedHashMap<>(result));
-        log.info("Assessment submit done - passbook update is running on");
+        log.info("Assessment submit done - learner path and passbook updates are running on");
         return result;
     }
 

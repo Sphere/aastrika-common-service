@@ -134,7 +134,8 @@ public class LearnerPathDto {
         return completionpercentage;
     }
 
-    /** As sb-cb-ext: 100 also marks Pass and stamps lastCompletedTime. */
+    // Called by Jackson for the body's "completionpercentage" on POST /learnerpath, and directly by the assessment submit.
+    // As sb-cb-ext: 100 also marks Pass and stamps lastCompletedTime; any other value leaves passFailStatus as it is.
     public void setCompletionpercentage(double completionpercentage) {
         this.completionpercentage = completionpercentage;
         if (completionpercentage == 100) {

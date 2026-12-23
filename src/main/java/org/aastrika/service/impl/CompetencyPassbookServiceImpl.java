@@ -202,7 +202,7 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
 
     /** Index of {@code contentId} among the course's top-level children, or null if not found. */
     @SuppressWarnings("unchecked")
-    private static Integer findSelfAssessmentLevel(Map<String, Object> hierarchyContent, String contentId) {
+    static Integer findSelfAssessmentLevel(Map<String, Object> hierarchyContent, String contentId) {
         // Data: hierarchyContent is result -> content of the hierarchy response
         //  (GET /content/v3/hierarchy/{courseId}?hierarchyType=detail, via ContentClient.getHierarchyContent).
         //  For a self-assessment (competency: true) course, result -> content -> children holds the level
@@ -235,7 +235,7 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
      * All entries of {@code competencies_v1}. The hierarchy returns it either as a stringified JSON array
      * or as a JSON array (already deserialized into a List); both become a list of entry maps.
      */
-    private static List<Map<String, Object>> parseCompetenciesV1(Object competenciesV1) {
+    static List<Map<String, Object>> parseCompetenciesV1(Object competenciesV1) {
         TypeReference<List<Map<String, Object>>> listOfEntries = new TypeReference<>() { };
         try {
             if (competenciesV1 instanceof String json) {

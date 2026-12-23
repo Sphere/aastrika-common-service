@@ -48,4 +48,8 @@ public class AssessmentSubmitRequest {
     /** Optional: pass threshold sent by the client (default 60); used only for the competency passbook update. */
     @JsonProperty("passPercentage")
     private Double passPercentage;
+
+    /** Optional: batch of the course enrolment; used only for the learner path write (a key column). */
+    @JsonProperty("batchId")
+    private String batchId;
 }

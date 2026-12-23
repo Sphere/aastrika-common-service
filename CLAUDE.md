@@ -33,11 +33,22 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
   (level = the assessment's `index` among the course's top-level children); any other course adds
   one `course` entry per competency + `level` listed in its `competencies_v1`. The course-completion
   flow may also write `course` entries; the passbook's duplicate check returns ALREADY_EXISTS then.
+  Every submit with a `courseId` and `batchId` also upserts one learner path row via
+  `LearnerPathAssessmentService` (same executor, one line, logged and never thrown): first
+  `competencies_v1` entry, `selfAssessment` (level = index) or `course` (level from the entry),
+  100 / Pass when passed, else score / Fail; `attemptcount` comes from `insertOrUpdate`.
 - **Public search** — unauthenticated course search over the composite-search Elasticsearch index
   (`POST /publicSearch/getcourse`), migrated from the course-recommendation service.
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,
   then a `profiledetails` rewrite, PUBLIC role assignment and a data-sync. Not atomic — the
   learner-service step is irreversible once it succeeds.
+- **Learner path** — `GET`/`POST /learnerpath`, migrated from sb-cb-ext (`org.sunbird.learnerPath`):
+  upsert of `sunbird.asha_learnerpath`, and a read that merges those rows with the user's
+  `user_passbook_v2` entries. Same paths and JSON contract as sb-cb-ext, with its quirks fixed (listed in
+  `LearnerPathServiceImpl`'s javadoc); dates convert in UTC, the sb-cb-ext pod's zone. The merge puts
+  learner-path rows first and drops passbook items with the same courseid + competencyid + level (the row
+  wins even when it shows Fail). A POST missing a key column gets a 400 in the service-wide AppResponse
+  error envelope (the raw-body exception below covers success responses).
 
 Persists to **PostgreSQL** (JPA) and **Cassandra** (Spring Data), and produces/consumes events over
 **Kafka**. Integrates with external content, user, and course services over HTTP.
@@ -93,7 +104,7 @@ org.aastrika
 - Use `jakarta.*` imports — **never** `javax.*` (Spring Boot 3.4.2 / Jakarta EE baseline).
 - Controllers are thin: `@RestController`, **constructor-inject the service interface** (not the impl),
   return `ResponseEntity<AppResponse<T>>`, and contain no business logic.
-  **Three documented exceptions:**
+  **Four documented exceptions:**
   - `PublicSearchController` (`POST /publicSearch/getcourse`) returns the raw `CourseSearchResponse` —
     it is a drop-in replacement for the recommendation service's endpoint, so its body must stay
     byte-compatible for existing callers.
@@ -106,6 +117,11 @@ org.aastrika
     `List<BulkRatingSummaryResponse>` — migrated from the recommendation service's
     `Controller.getRatings`, and an existing external caller consumes this flat unwrapped array and
     cannot be changed to parse the envelope.
+  - `LearnerPathController` (`GET`/`POST /learnerpath`) returns the raw `LearnerPathDto` / list, and
+    an empty `404` when the read finds nothing — migrated from sb-cb-ext, and the ui-proxy
+    `learnerPathV2` route wraps that raw body as `{data, status}` for its callers. As in the source,
+    `userid` comes from the body/query (the ui-proxy checks it against the session), not from the
+    `x-authenticated-userid` header.
 
   Do not add the envelope to any of these. Do not add further exceptions without the same kind
   of justification (an existing caller that cannot be changed).

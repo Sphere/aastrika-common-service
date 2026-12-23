@@ -75,6 +75,26 @@
       "key": "bulkJobId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "learnerPathUserId",
+      "value": "REPLACE-WITH-A-TEST-USER-UUID",
+      "type": "string"
+    },
+    {
+      "key": "learnerPathCourseId",
+      "value": "REPLACE-WITH-A-COURSE-ID",
+      "type": "string"
+    },
+    {
+      "key": "learnerPathBatchId",
+      "value": "REPLACE-WITH-A-BATCH-ID",
+      "type": "string"
+    },
+    {
+      "key": "learnerPathContentId",
+      "value": "REPLACE-WITH-A-CONTENT-ID",
+      "type": "string"
     }
   ],
   "item": [
@@ -2539,6 +2559,176 @@
               ]
             },
             "description": "course_status and contentType are @NotBlank. Unlike the success path, validation/upstream errors DO use the AppResponse error envelope (params.errmsg)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Learner Path",
+      "item": [
+        {
+          "name": "LP1. Upsert learner path (POST /learnerpath)  -- writes asha_learnerpath",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"raw saved object, attemptcount = body + 1\", () => {",
+                  "  const r = pm.response.json();",
+                  "  pm.expect(r.userid).to.eql(pm.collectionVariables.get('learnerPathUserId'));",
+                  "  pm.expect(r.attemptcount).to.eql(1);",
+                  "  pm.expect(r.passFailStatus).to.eql('Fail');",
+                  "  pm.expect(r.lastAccessTime).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userid\": \"{{learnerPathUserId}}\",\n  \"courseid\": \"{{learnerPathCourseId}}\",\n  \"batchid\": \"{{learnerPathBatchId}}\",\n  \"contentid\": \"{{learnerPathContentId}}\",\n  \"competencyid\": \"222\",\n  \"competencylevel\": 1,\n  \"completionpercentage\": 0,\n  \"contentType\": \"selfAssessment\",\n  \"attemptcount\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/learnerpath",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "learnerpath"
+              ]
+            },
+            "description": "Migrated as-is from sb-cb-ext. Upserts one sunbird.asha_learnerpath row keyed by (userid, courseid, batchid, contentid) -- all four are needed (no validation; a missing one fails in Cassandra with 500). Sets datetime if missing, lastAccessTime = now (UTC), attemptcount = body value + 1. completionpercentage 100 also sets passFailStatus Pass and lastCompletedTime. Raw body, no AppResponse envelope. Use a test user: this writes data."
+          }
+        },
+        {
+          "name": "LP2. Read learner path, all courses (GET /learnerpath?userId=)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"raw array in sb-cb-ext key order\", () => {",
+                  "  const r = pm.response.json();",
+                  "  pm.expect(r).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(Object.keys(r[0])).to.eql(['userid','courseid','batchid','contentid','competencyid','competencylevel','completionpercentage','datetime','attemptcount','contentType','lastAccessTime','lastCompletedTime','passFailStatus']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/learnerpath?userId={{learnerPathUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "learnerpath"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "{{learnerPathUserId}}"
+                }
+              ]
+            },
+            "description": "The user's asha_learnerpath rows plus their user_passbook_v2 entries (each as completionpercentage 100 / Pass, contentType = acquiredChannel, lastCompletedTime = now). Unordered, as in sb-cb-ext."
+          }
+        },
+        {
+          "name": "LP3. Read learner path, one course (GET /learnerpath?userId=&courseId=)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"only that course\", () => {",
+                  "  const course = pm.collectionVariables.get('learnerPathCourseId');",
+                  "  pm.response.json().forEach(i => pm.expect(i.courseid).to.eql(course));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/learnerpath?userId={{learnerPathUserId}}&courseId={{learnerPathCourseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "learnerpath"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "{{learnerPathUserId}}"
+                },
+                {
+                  "key": "courseId",
+                  "value": "{{learnerPathCourseId}}"
+                }
+              ]
+            },
+            "description": "Learner-path rows of that course plus passbook entries whose acquireddetails.courseId equals it (exact match)."
+          }
+        },
+        {
+          "name": "LP4. Read learner path, user with no data -> 404 empty",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"empty body\", () => pm.expect(pm.response.text()).to.eql(''));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/learnerpath?userId=00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "learnerpath"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "00000000-0000-0000-0000-000000000000"
+                }
+              ]
+            },
+            "description": "As in sb-cb-ext: no learner-path rows and no passbook entries -> 404 with no body."
           }
         }
       ]

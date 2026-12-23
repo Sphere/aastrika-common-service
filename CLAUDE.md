@@ -38,11 +38,13 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,
   then a `profiledetails` rewrite, PUBLIC role assignment and a data-sync. Not atomic — the
   learner-service step is irreversible once it succeeds.
-- **Learner path** — `GET`/`POST /learnerpath`, migrated as-is from sb-cb-ext (`org.sunbird.learnerPath`):
+- **Learner path** — `GET`/`POST /learnerpath`, migrated from sb-cb-ext (`org.sunbird.learnerPath`):
   upsert of `sunbird.asha_learnerpath`, and a read that merges those rows with the user's
-  `user_passbook_v2` entries. sb-cb-ext's quirks are copied on purpose (listed in
-  `LearnerPathServiceImpl`'s javadoc) until they are reviewed; dates convert in UTC, the sb-cb-ext pod's zone.
-  Both the upsert and the read (HashSet merge) are exactly as in sb-cb-ext.
+  `user_passbook_v2` entries. Same paths and JSON contract as sb-cb-ext, with its quirks fixed (listed in
+  `LearnerPathServiceImpl`'s javadoc); dates convert in UTC, the sb-cb-ext pod's zone. The merge puts
+  learner-path rows first and drops passbook items with the same courseid + competencyid + level (the row
+  wins even when it shows Fail). A POST missing a key column gets a 400 in the service-wide AppResponse
+  error envelope (the raw-body exception below covers success responses).
 
 Persists to **PostgreSQL** (JPA) and **Cassandra** (Spring Data), and produces/consumes events over
 **Kafka**. Integrates with external content, user, and course services over HTTP.

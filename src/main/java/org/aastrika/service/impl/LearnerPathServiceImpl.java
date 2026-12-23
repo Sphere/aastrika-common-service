@@ -18,16 +18,18 @@ import org.aastrika.repository.UserPassbookRepository;
 import org.aastrika.service.LearnerPathService;
 import org.springframework.stereotype.Service;
 
+import lombok.extern.slf4j.Slf4j;
+
 /**
  * Port of sb-cb-ext's {@code LearnerPathService} + {@code UserPassbookService} (package
- * {@code org.sunbird.learnerPath.repository.service}). Behaviour is copied as-is on purpose, quirks
- * included, so the migrated API matches what runs today; fixes come later as separate changes:
+ * {@code org.sunbird.learnerPath.repository.service}), with these fixes over the source:
  * <ul>
- *   <li>no request validation: a missing key column fails in Cassandra;</li>
- *   <li>{@code attemptcount} = the request's value + 1, not the stored count + 1;</li>
- *   <li>passbook items get {@code lastCompletedTime} = now on every read;</li>
- *   <li>a non-numeric passbook {@code contextid} fails the whole read ({@code Integer.parseInt});</li>
- *   <li>the merge goes through a HashSet without equals, so nothing is de-duplicated and order is random.</li>
+ *   <li>POST validates the four key columns (400 instead of a Cassandra failure);</li>
+ *   <li>{@code attemptcount} = the stored count + 1 (1 for a new row), not the request's value + 1;</li>
+ *   <li>passbook items show their {@code effectivedate} as {@code lastCompletedTime}, not the read time;</li>
+ *   <li>a passbook entry with a non-numeric {@code contextid} is skipped and logged, not a failed read;</li>
+ *   <li>the merge puts learner-path rows first and drops passbook items a row already covers (the row
+ *       wins even when it shows Fail).</li>
  * </ul>
  * Dates convert in UTC, the zone the sb-cb-ext pod ran in (this service runs in IST).
  *
@@ -35,6 +37,7 @@ import org.springframework.stereotype.Service;
  * and this class converts to and from the {@code LearnerPath} entity ({@code toEntity} / {@code toDto}).
  * Passbook entries are converted to the same DTO ({@code fromPassbook}) before the merge.
  */
+@Slf4j
 @Service
 public class LearnerPathServiceImpl implements LearnerPathService {
 
@@ -55,11 +58,21 @@ public class LearnerPathServiceImpl implements LearnerPathService {
         }
         // last access time on every call
         learnerPath.setLastAccessTime(LearnerPathDto.nowUtc());
-        // attempt count + 1 (on the request's value, as in sb-cb-ext)
+        // attempt count: the stored count + 1 (1 for a new row); the request's value is ignored
+        learnerPath.setAttemptcount(getStoredAttemptCount(learnerPath));
         learnerPath.incrementAttemptCount();
 
         learnerPathRepository.save(toEntity(learnerPath));
         return learnerPath;
+    }
+
+    /** The stored row's attempt count; 0 for a new row or a stored null count. */
+    private int getStoredAttemptCount(LearnerPathDto learnerPath) {
+        LearnerPathKey key = new LearnerPathKey(learnerPath.getUserid(), learnerPath.getCourseid(),
+                learnerPath.getBatchid(), learnerPath.getContentid());
+        return learnerPathRepository.findById(key)
+                .map(LearnerPath::getAttemptCount)
+                .orElse(0);
     }
 
     @Override
@@ -73,10 +86,32 @@ public class LearnerPathServiceImpl implements LearnerPathService {
             userPassbooks = passbookItems(userId, null);
             learnerPaths = toDtos(learnerPathRepository.findByKeyUserId(userId));
         }
-        // sb-cb-ext merge (HashSet without equals: no de-duplication, random order)
-        Set<LearnerPathDto> mergedSet = new HashSet<>(learnerPaths);
-        mergedSet.addAll(userPassbooks);
-        return new ArrayList<>(mergedSet);
+        return mergeLearnerPathFirst(learnerPaths, userPassbooks);
+    }
+
+    /**
+     * Learner-path rows first, then the passbook items that no row already covers: an item is dropped
+     * when a row has the same courseid + competencyid + competencylevel (the passbook's own duplicate key).
+     * The row wins even when it shows Fail and the passbook entry shows the level passed.
+     */
+    private static List<LearnerPathDto> mergeLearnerPathFirst(List<LearnerPathDto> learnerPaths,
+                                                              List<LearnerPathDto> userPassbooks) {
+        Set<String> learnerPathKeys = new HashSet<>();
+        for (LearnerPathDto learnerPath : learnerPaths) {
+            learnerPathKeys.add(mergeKey(learnerPath));
+        }
+        List<LearnerPathDto> merged = new ArrayList<>(learnerPaths);
+        for (LearnerPathDto passbookItem : userPassbooks) {
+            if (!learnerPathKeys.contains(mergeKey(passbookItem))) {
+                merged.add(passbookItem);
+            }
+        }
+        return merged;
+    }
+
+    /** courseid + competencyid + competencylevel: a row and a passbook item with the same key are one record. */
+    private static String mergeKey(LearnerPathDto item) {
+        return item.getCourseid() + "|" + item.getCompetencyid() + "|" + item.getcompetencylevel();
     }
 
     /** The user's passbook entries (all types) as learner-path items; only one course's when courseId is given. */
@@ -88,20 +123,40 @@ public class LearnerPathServiceImpl implements LearnerPathService {
                     && acquiredDetails.get("courseId").equals(courseId))) {
                 continue;
             }
-            items.add(fromPassbook(passbook));
+            Integer competencyLevel = competencyLevel(passbook.getKey().getContextId());
+            if (competencyLevel == null) {
+                // one bad entry must not fail the whole read: skip it and keep the rest
+                log.warn("Learner path: skipping passbook entry with non-numeric contextid '{}' "
+                                + "(userId={}, typeName={}, acquiredChannel={}, typeId={})",
+                        passbook.getKey().getContextId(), userId, passbook.getKey().getTypeName(),
+                        passbook.getKey().getAcquiredChannel(), passbook.getKey().getTypeId());
+                continue;
+            }
+            items.add(fromPassbook(passbook, competencyLevel));
         }
         return items;
     }
 
-    private static LearnerPathDto fromPassbook(UserPassbook passbook) {
+    /** The passbook contextid as a competency level, or null when it is not a whole number. */
+    private static Integer competencyLevel(String contextId) {
+        try {
+            return Integer.parseInt(contextId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static LearnerPathDto fromPassbook(UserPassbook passbook, int competencyLevel) {
         Map<String, String> acquiredDetails = passbook.getAcquiredDetails();
         LearnerPathDto learnerPath = new LearnerPathDto();
         learnerPath.setUserid(passbook.getKey().getUserId());
         learnerPath.setContentType(passbook.getKey().getAcquiredChannel());
         learnerPath.setCompetencyid(passbook.getKey().getTypeId());
-        learnerPath.setcompetencylevel(Integer.parseInt(passbook.getKey().getContextId()));
+        learnerPath.setcompetencylevel(competencyLevel);
         learnerPath.setCompletionpercentage(100);
         learnerPath.setPassFailStatus("Pass");
+        // completed when the passbook entry was earned, not at read time
+        learnerPath.restoreLastCompletedTime(toLocal(passbook.getKey().getEffectiveDate()));
         if (acquiredDetails != null) {
             learnerPath.setCourseid(acquiredDetails.get("courseId"));
             learnerPath.setContentid(acquiredDetails.getOrDefault("ResourseId", ""));

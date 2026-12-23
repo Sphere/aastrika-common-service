@@ -4,7 +4,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+
+import jakarta.validation.constraints.NotBlank;
 
 /**
  * Learner-path item: request body of {@code POST /learnerpath} and item of both responses. A verbatim
@@ -22,20 +25,33 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 @JsonPropertyOrder({"userid", "courseid", "batchid", "contentid", "competencyid", "competencylevel",
         "completionpercentage", "datetime", "attemptcount", "contentType", "lastAccessTime",
         "lastCompletedTime", "passFailStatus"})
+// TODO(lombok): replace the plain getters/setters with class-level @Getter/@Setter, keeping the JSON
+//  contract (LearnerPathDtoTest pins it): keep the hand-written setCompletionpercentage /
+//  setDatetime (side effects) and getcompetencylevel / setcompetencylevel (lowercase names); add
+//  @Setter(AccessLevel.NONE) on lastCompletedTime; keep stored(), nowUtc(), incrementAttemptCount(),
+//  restoreLastCompletedTime(); then update the "Hand-written, not Lombok" note above.
 public class LearnerPathDto {
 
+    // the table's primary key (userid + courseid, batchid, contentid): all four are required on POST
+    @NotBlank(message = "is required")
     private String userid;
+    @NotBlank(message = "is required")
     private String courseid;
+    @NotBlank(message = "is required")
     private String batchid;
+    @NotBlank(message = "is required")
     private String contentid;
     private String competencyid;
     private int competencylevel;
     private double completionpercentage;
     private LocalDateTime datetime;
-    private LocalDateTime last_access_time;
-    private LocalDateTime last_completed_time;
-    private String content_type;
-    private String pass_fail_status = "Fail";
+    private LocalDateTime lastAccessTime;
+    // output only, as in sb-cb-ext (no setter, snake_case field): a request body must not set it. Without
+    // this, Jackson would write the body's value through the field, since its name matches getLastCompletedTime()
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private LocalDateTime lastCompletedTime;
+    private String contentType;
+    private String passFailStatus = "Fail";
     private int attemptcount = 0;
 
     /** Current time as the sb-cb-ext pod produced it: UTC wall clock, millisecond precision. */
@@ -58,10 +74,10 @@ public class LearnerPathDto {
         dto.competencylevel = competencylevel;
         dto.completionpercentage = completionpercentage;
         dto.datetime = datetime;
-        dto.last_access_time = lastAccessTime;
-        dto.last_completed_time = lastCompletedTime;
-        dto.content_type = contentType;
-        dto.pass_fail_status = passFailStatus;
+        dto.lastAccessTime = lastAccessTime;
+        dto.lastCompletedTime = lastCompletedTime;
+        dto.contentType = contentType;
+        dto.passFailStatus = passFailStatus;
         dto.attemptcount = attemptcount;
         return dto;
     }
@@ -122,7 +138,7 @@ public class LearnerPathDto {
     public void setCompletionpercentage(double completionpercentage) {
         this.completionpercentage = completionpercentage;
         if (completionpercentage == 100) {
-            this.pass_fail_status = "Pass";
+            this.passFailStatus = "Pass";
             updateLastCompletedTime();
         }
     }
@@ -139,35 +155,35 @@ public class LearnerPathDto {
     }
 
     public LocalDateTime getLastAccessTime() {
-        return last_access_time;
+        return lastAccessTime;
     }
 
     public void setLastAccessTime(LocalDateTime lastAccessTime) {
-        this.last_access_time = lastAccessTime;
+        this.lastAccessTime = lastAccessTime;
     }
 
     public LocalDateTime getLastCompletedTime() {
-        return last_completed_time;
+        return lastCompletedTime;
     }
 
     private void updateLastCompletedTime() {
-        this.last_completed_time = nowUtc();
+        this.lastCompletedTime = nowUtc();
     }
 
     public String getContentType() {
-        return content_type;
+        return contentType;
     }
 
     public void setContentType(String contentType) {
-        this.content_type = contentType;
+        this.contentType = contentType;
     }
 
     public String getPassFailStatus() {
-        return pass_fail_status;
+        return passFailStatus;
     }
 
     public void setPassFailStatus(String passFailStatus) {
-        this.pass_fail_status = passFailStatus;
+        this.passFailStatus = passFailStatus;
     }
 
     public int getAttemptcount() {
@@ -176,6 +192,14 @@ public class LearnerPathDto {
 
     public void incrementAttemptCount() {
         this.attemptcount++;
+    }
+
+    /**
+     * Sets the completion time from stored data (a passbook item's effectivedate). Deliberately not
+     * named set…, so Jackson cannot fill it from a request body (sb-cb-ext had no setter for it either).
+     */
+    public void restoreLastCompletedTime(LocalDateTime lastCompletedTime) {
+        this.lastCompletedTime = lastCompletedTime;
     }
 
     public void setAttemptcount(int attemptcount) {

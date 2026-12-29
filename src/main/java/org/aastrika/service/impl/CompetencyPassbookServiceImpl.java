@@ -12,7 +12,6 @@ import org.aastrika.dto.request.AssessmentSubmitRequest;
 import org.aastrika.dto.request.CompetencyDetail;
 import org.aastrika.dto.request.PassbookUpdateRequest;
 import org.aastrika.exception.ApiException;
-import org.aastrika.service.AssessmentInfoService;
 import org.aastrika.service.CompetencyPassbookService;
 import org.aastrika.service.PassbookService;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,15 +59,12 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
 
     private final ContentClient contentClient;
     private final PassbookService passbookService;
-    private final AssessmentInfoService assessmentInfoService;
     private final double defaultPassPercentage;
 
     public CompetencyPassbookServiceImpl(ContentClient contentClient, PassbookService passbookService,
-                                         AssessmentInfoService assessmentInfoService,
                                          @Value("${assessment.default-pass-percentage:60}") double defaultPassPercentage) {
         this.contentClient = contentClient;
         this.passbookService = passbookService;
-        this.assessmentInfoService = assessmentInfoService;
         this.defaultPassPercentage = defaultPassPercentage;
     }
 
@@ -108,9 +104,6 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
             } else {
                 return processCourseLevels(userId, hierarchyContent, courseId);
             }
-
-            // attempt row in user_assessment_info, moved from the UI proxy (never throws); commented out for testing
-            // assessmentInfoService.save(userId, request, score);
 
         } catch (RuntimeException e) {
             return failed(userId, assessmentSubmitRequest.getIdentifier(), "Passbook update failed: " + e.getMessage());
@@ -202,7 +195,7 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
 
     /** Index of {@code contentId} among the course's top-level children, or null if not found. */
     @SuppressWarnings("unchecked")
-    private static Integer findSelfAssessmentLevel(Map<String, Object> hierarchyContent, String contentId) {
+    static Integer findSelfAssessmentLevel(Map<String, Object> hierarchyContent, String contentId) {
         // Data: hierarchyContent is result -> content of the hierarchy response
         //  (GET /content/v3/hierarchy/{courseId}?hierarchyType=detail, via ContentClient.getHierarchyContent).
         //  For a self-assessment (competency: true) course, result -> content -> children holds the level
@@ -235,7 +228,7 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
      * All entries of {@code competencies_v1}. The hierarchy returns it either as a stringified JSON array
      * or as a JSON array (already deserialized into a List); both become a list of entry maps.
      */
-    private static List<Map<String, Object>> parseCompetenciesV1(Object competenciesV1) {
+    static List<Map<String, Object>> parseCompetenciesV1(Object competenciesV1) {
         TypeReference<List<Map<String, Object>>> listOfEntries = new TypeReference<>() { };
         try {
             if (competenciesV1 instanceof String json) {

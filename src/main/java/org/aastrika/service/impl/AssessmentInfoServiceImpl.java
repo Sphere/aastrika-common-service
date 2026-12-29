@@ -5,10 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import org.aastrika.config.CompetencyPassbookAsyncConfig;
 import org.aastrika.dao.CassandraDao;
 import org.aastrika.dto.request.AssessmentSubmitRequest;
 import org.aastrika.service.AssessmentInfoService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,10 +45,12 @@ public class AssessmentInfoServiceImpl implements AssessmentInfoService {
     }
 
     @Override
+    @Async(CompetencyPassbookAsyncConfig.EXECUTOR)
     public void save(String userId, AssessmentSubmitRequest request, Map<String, Object> score) {
         try {
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("uuid", UUID.randomUUID().toString());
+            String uuid = UUID.randomUUID().toString();
+            row.put("uuid", uuid);
             row.put("userid", userId);
             row.put("assessmentid", request.getIdentifier());
             row.put("courseid", request.getCourseId());
@@ -60,6 +64,8 @@ public class AssessmentInfoServiceImpl implements AssessmentInfoService {
             row.put("submissiontime", Instant.now());
             row.put("userresponse", MAPPER.writeValueAsString(request.getQuestions()));
             cassandraDao.insert(keyspace, TABLE, row);
+            log.info("user_assessment_info saved: uuid={}, assessmentId={}, courseId={}",
+                    uuid, request.getIdentifier(), request.getCourseId());
         } catch (Exception e) {
             log.warn("user_assessment_info not saved: userId={}, assessmentId={}: {}",
                     userId, request.getIdentifier(), e.getMessage());

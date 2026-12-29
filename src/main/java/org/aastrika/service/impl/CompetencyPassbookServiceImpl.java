@@ -12,7 +12,6 @@ import org.aastrika.dto.request.AssessmentSubmitRequest;
 import org.aastrika.dto.request.CompetencyDetail;
 import org.aastrika.dto.request.PassbookUpdateRequest;
 import org.aastrika.exception.ApiException;
-import org.aastrika.service.AssessmentInfoService;
 import org.aastrika.service.CompetencyPassbookService;
 import org.aastrika.service.PassbookService;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,15 +59,12 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
 
     private final ContentClient contentClient;
     private final PassbookService passbookService;
-    private final AssessmentInfoService assessmentInfoService;
     private final double defaultPassPercentage;
 
     public CompetencyPassbookServiceImpl(ContentClient contentClient, PassbookService passbookService,
-                                         AssessmentInfoService assessmentInfoService,
                                          @Value("${assessment.default-pass-percentage:60}") double defaultPassPercentage) {
         this.contentClient = contentClient;
         this.passbookService = passbookService;
-        this.assessmentInfoService = assessmentInfoService;
         this.defaultPassPercentage = defaultPassPercentage;
     }
 
@@ -108,9 +104,6 @@ public class CompetencyPassbookServiceImpl implements CompetencyPassbookService 
             } else {
                 return processCourseLevels(userId, hierarchyContent, courseId);
             }
-
-            // attempt row in user_assessment_info, moved from the UI proxy (never throws); commented out for testing
-            // assessmentInfoService.save(userId, request, score);
 
         } catch (RuntimeException e) {
             return failed(userId, assessmentSubmitRequest.getIdentifier(), "Passbook update failed: " + e.getMessage());

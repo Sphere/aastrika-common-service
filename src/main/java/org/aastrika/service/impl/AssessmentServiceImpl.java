@@ -22,6 +22,7 @@ import org.aastrika.entity.UserQuizMasterKey;
 import org.aastrika.entity.UserQuizSummary;
 import org.aastrika.entity.UserQuizSummaryKey;
 import org.aastrika.exception.ApiException;
+import org.aastrika.service.AssessmentInfoService;
 import org.aastrika.service.AssessmentService;
 import org.aastrika.service.CompetencyPassbookService;
 import org.aastrika.service.LearnerPathAssessmentService;
@@ -60,18 +61,21 @@ public class AssessmentServiceImpl implements AssessmentService {
     private final CassandraTemplate cassandraTemplate;
     private final CompetencyPassbookService competencyPassbookService;
     private final LearnerPathAssessmentService learnerPathAssessmentService;
+    private final AssessmentInfoService assessmentInfoService;
     private final double defaultPassPercentage;
 
     public AssessmentServiceImpl(UserSearchClient userSearchClient, ContentClient contentClient,
                                  CassandraTemplate cassandraTemplate,
                                  CompetencyPassbookService competencyPassbookService,
                                  LearnerPathAssessmentService learnerPathAssessmentService,
+                                 AssessmentInfoService assessmentInfoService,
                                  @Value("${assessment.default-pass-percentage:60}") double defaultPassPercentage) {
         this.userSearchClient = userSearchClient;
         this.contentClient = contentClient;
         this.cassandraTemplate = cassandraTemplate;
         this.competencyPassbookService = competencyPassbookService;
         this.learnerPathAssessmentService = learnerPathAssessmentService;
+        this.assessmentInfoService = assessmentInfoService;
         this.defaultPassPercentage = defaultPassPercentage;
     }
 
@@ -110,6 +114,9 @@ public class AssessmentServiceImpl implements AssessmentService {
         result.put("blank", score.blank());
         result.put("total", score.correct() + score.incorrect() + score.blank());
         result.put("passPercent", passPercentage);
+
+        // attempt row in user_assessment_info (pass or fail), async; own copy of result, as below
+        assessmentInfoService.save(userId, request, new LinkedHashMap<>(result));
 
         // learner path row for this attempt, async (outcome is logged, not returned); own copy of result, as below
         learnerPathAssessmentService.recordCompetencyLearnerPath(userId, request, new LinkedHashMap<>(result));

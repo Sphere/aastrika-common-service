@@ -37,6 +37,9 @@ Spring Boot common service exposing several cross-cutting capabilities for the A
   `LearnerPathAssessmentService` (same executor, one line, logged and never thrown): first
   `competencies_v1` entry, `selfAssessment` (level = index) or `course` (level from the entry),
   100 / Pass when passed, else score / Fail; `attemptcount` comes from `insertOrUpdate`.
+  Every submit, pass or fail, also inserts one `sunbird_courses.user_assessment_info` row via
+  `AssessmentInfoService` (same executor, one line, logged and never thrown), moved from the UI proxy;
+  the proxy still sets `isCorrect`/`text` on the questions before submit, so they are stored as received.
 - **Public search** — unauthenticated course search over the composite-search Elasticsearch index
   (`POST /publicSearch/getcourse`), migrated from the course-recommendation service.
 - **User migration** — admin org migration (`PATCH /user/v1/migrate`): learner-service migration,
